@@ -1,9 +1,9 @@
 plugins { id 'net.fabricmc.fabric-loom' version '1.20.2' }
-base { archivesName = 'blockphone-mod' }
+base { archivesName = 'ballersphone-mod' }
 fabricApi {
     configureTests {
         createSourceSet = true
-        modId = 'blockphone-gametest'
+        modId = 'ballersphone-gametest'
         enableGameTests = false
         enableClientGameTests = true
     }
@@ -21,7 +21,7 @@ processResources {
 }
 afterEvaluate {
     tasks.named('runClientGameTest') {
-        systemProperty 'blockphone.relay', rootProject.file('relay').path
-        systemProperty 'blockphone.web', project.hasProperty('web')
+        systemProperty 'ballersphone.relay', rootProject.file('relay').path
+        systemProperty 'ballersphone.web', project.hasProperty('web')
     }
 }

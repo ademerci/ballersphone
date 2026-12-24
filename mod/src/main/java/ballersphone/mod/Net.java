@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -26,7 +26,7 @@ import java.util.concurrent.CompletionStage;
 
 /** Verbindung zum Relay, unabhängig vom Minecraft-Server. Bleibt auch beim Serverwechsel bestehen. */
 final class Net {
-    private static final Logger LOG = LoggerFactory.getLogger("blockphone");
+    private static final Logger LOG = LoggerFactory.getLogger("ballersphone");
     private static final Gson GSON = new Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private static final int MAX_FRAME = 4 << 20;
@@ -44,10 +44,10 @@ final class Net {
 
     private Net() {}
 
-    /** Eigenes Relay: Adresse in config/blockphone-relay.txt, sonst gilt die eingebaute. */
+    /** Eigenes Relay: Adresse in config/ballersphone-relay.txt, sonst gilt die eingebaute. */
     static void init() {
-        Path own = FabricLoader.getInstance().getConfigDir().resolve("blockphone-relay.txt");
-        try (InputStream in = Net.class.getResourceAsStream("/blockphone-relay.txt")) {
+        Path own = FabricLoader.getInstance().getConfigDir().resolve("ballersphone-relay.txt");
+        try (InputStream in = Net.class.getResourceAsStream("/ballersphone-relay.txt")) {
             String a = (Files.exists(own) ? Files.readString(own) : new String(in.readAllBytes(), StandardCharsets.UTF_8)).strip();
             URI u = URI.create(a);
             boolean local = "ws".equals(u.getScheme()) && ("127.0.0.1".equals(u.getHost()) || "localhost".equals(u.getHost()));
@@ -55,7 +55,7 @@ final class Net {
         } catch (IOException | IllegalArgumentException e) {
             LOG.error("Relay-Adresse nicht lesbar", e);
         }
-        if (relay == null) problem = "Es ist kein Relay eingestellt (config/blockphone-relay.txt)";
+        if (relay == null) problem = "Es ist kein Relay eingestellt (config/ballersphone-relay.txt)";
     }
 
     static void tick() {

@@ -1,6 +1,6 @@
 // Adresse des Relays, siehe relay/.
 const RELAY = "wss://blockphone.blockphone-relay.workers.dev";
-const JSON_ = 0, AUDIO = 1, VIDEO = 2, MAX_VIDEO = 30000, FPS = 10, MAX_MEMBERS = 8;
+const JSON_ = 0, AUDIO = 1, VIDEO = 2, REEL = 3, MAX_VIDEO = 30000, FPS = 10, MAX_MEMBERS = 8;
 const $ = id => document.getElementById(id);
 const store = { get: k => localStorage.getItem("blockphone." + k), set: (k, v) => localStorage.setItem("blockphone." + k, v) };
 
@@ -28,6 +28,7 @@ function connect(login) {
     if (s !== ws || typeof data === "string") return;
     const f = new Uint8Array(data);
     if (f[0] === JSON_) handle(JSON.parse(new TextDecoder().decode(f.subarray(1))));
+    else if (f[0] === REEL) receiveClip(f);
     else if (call?.state !== "active") return;
     else if (f[0] === AUDIO) audio?.speaker.port.postMessage(f.slice(1));
     else if (f[0] === VIDEO) drawRemote(f[1], f.slice(2));
@@ -72,6 +73,7 @@ function handle(o) {
       me = o.me.id;
       contacts = new Map(o.contacts.map(c => [c.id, c]));
       if (view === "pair") show("home");
+      if (view === "reels") sendJson({ op: "reels" });
       break;
     case "contact": {
       const c = o.contact, was = contacts.get(c.id)?.status;
@@ -83,6 +85,7 @@ function handle(o) {
     case "uncontact":
       contacts.delete(o.id);
       picking?.delete(o.id);
+      if (reels) { reels = reels.filter(r => r.by.id !== o.id); reelAt = Math.max(0, Math.min(reelAt, reels.length - 1)); }
       if (view === "chat" && peer === o.id) show("chats");
       break;
     case "msg":
@@ -95,6 +98,7 @@ function handle(o) {
     case "log": calls.push(o.call); break;
     case "call": updateCall(o); break;
     case "ended": endCall(o.reason, o.names.join(", ")); break;
+    case "reels": case "reel": case "unreel": case "comments": handleReels(o); break;
     case "notice": toast(o.text); break;
   }
   render();
@@ -274,9 +278,116 @@ setInterval(() => {
 }, 2000);
 setInterval(() => call && renderCall(), 1000);
 
+// Reels. Aufbau der Videobytes wie clipMs in relay/src/worker.js.
+
+let reels = null, reelAt = 0, reelPaused = false, comments = [];
+let playing = null, playedFrom = 0, reelFrame = -1, reelBusy = false, reelSound = null, reelMoved = 0, reelAsked = 0;
+const clips = new Map();
+const reel = () => reels?.[reelAt];
+
+/** Holt das aktuelle Reel und danach schon das nächste. */
+function fetchClip() {
+  reelAsked = Date.now();
+  const r = reels.slice(reelAt, reelAt + 2).find(r => !clips.has(r.id));
+  if (r) sendJson({ op: "reel_get", id: r.id });
+}
+
+function receiveClip(f) {
+  const v = new DataView(f.buffer), n = v.getUint16(6), frames = [];
+  let at = 10;
+  for (let i = 0; i < n; i++) {
+    const len = v.getUint16(at);
+    frames.push(f.subarray(at + 2, at += 2 + len));
+  }
+  clips.set(v.getUint32(1), { ms: Math.max(300, v.getUint16(8)), frames, audio: f.subarray(at) });
+  if (clips.size > 8) clips.delete(clips.keys().next().value);
+  fetchClip();
+}
+
+function handleReels(o) {
+  if (o.op === "comments") { if (reel()?.id === o.id) comments = o.comments; return; }
+  if (o.op === "reels") { reels = o.reels; reelAt = 0; return fetchClip(); }
+  if (!reels) {
+    if (o.fresh && o.reel.by.id !== me) toast("hat ein Reel gepostet", openReels, o.reel.by.name);
+    return;
+  }
+  const i = reels.findIndex(r => r.id === (o.id ?? o.reel.id));
+  if (o.op === "unreel") {
+    if (i < 0) return;
+    reels.splice(i, 1);
+    if (i < reelAt || reelAt >= reels.length) reelAt = Math.max(0, reelAt - 1);
+    if (view === "comments" && !reel()) show("reels");
+  } else if (i >= 0) reels[i] = o.reel;
+  else if (o.fresh) {
+    if (reels.length) reelAt++; // Das gerade gezeigte Reel bleibt stehen.
+    reels.unshift(o.reel);
+    if (o.reel.by.id !== me) toast("hat ein Reel gepostet", openReels, o.reel.by.name);
+  }
+  fetchClip();
+}
+
+function openReels() {
+  unlockAudio();
+  reels = null;
+  reelPaused = false;
+  show("reels");
+  sendJson({ op: "reels" });
+}
+
+function moveReel(by) {
+  if (Date.now() - reelMoved < 250 || !reels?.[reelAt + by]) return;
+  reelMoved = Date.now();
+  reelAt += by;
+  reelPaused = false;
+  fetchClip();
+  render();
+}
+
+function fromMulaw(b) {
+  const u = ~b & 0xff, s = ((u & 15) << 3) + 132 << (u >> 4 & 7);
+  return (u & 0x80 ? 132 - s : s - 132) / 32768;
+}
+
+function playSound(clip) {
+  reelSound?.stop();
+  reelSound = null;
+  if (!clip?.audio.length || !audio) return;
+  const b = audio.ctx.createBuffer(1, clip.audio.length, 16000);
+  b.getChannelData(0).set(Float32Array.from(clip.audio, fromMulaw));
+  reelSound = audio.ctx.createBufferSource();
+  reelSound.buffer = b;
+  reelSound.connect(audio.ctx.destination);
+  reelSound.start();
+}
+
+setInterval(async () => {
+  const now = Date.now(), want = view === "reels" && !document.hidden && !reelPaused && !talking() && clips.get(reel()?.id) || null;
+  if (view === "reels" && reel() && !clips.has(reel().id) && now - reelAsked > 3000) fetchClip();
+  if (want !== playing || want && now - playedFrom >= want.ms) {
+    if (want !== playing && !reelPaused) $("film").hidden = true;
+    playing = want;
+    playedFrom = now;
+    reelFrame = -1;
+    playSound(want);
+  }
+  const i = want && Math.min(want.frames.length - 1, Math.floor((now - playedFrom) * want.frames.length / want.ms));
+  if (!want || reelBusy || i === reelFrame) return;
+  reelBusy = true;
+  reelFrame = i;
+  try {
+    const img = await createImageBitmap(new Blob([want.frames[i]], { type: "image/jpeg" })), c = $("film");
+    if (playing === want && img.width <= 1024 && img.height <= 1024) {
+      if (c.width !== img.width || c.height !== img.height) { c.width = img.width; c.height = img.height; }
+      c.getContext("2d").drawImage(img, 0, 0);
+      if (c.hidden) { c.hidden = false; render(); }
+    }
+    img.close();
+  } catch { /* kaputtes Bild überspringen */ } finally { reelBusy = false; }
+}, 50);
+
 // Oberfläche
 
-const person = id => contacts.get(id) ?? call?.members.find(m => m.id === id);
+const person = id => contacts.get(id) ?? comments.find(c => c.by.id === id)?.by ?? call?.members.find(m => m.id === id);
 const name = id => person(id)?.name ?? "Unbekannt";
 const title = () => call.title ?? call.members.map(m => m.name).join(", ");
 const other = x => x.from === me ? x.to : x.from;
@@ -356,7 +467,7 @@ function render() {
   document.body.classList.toggle("incall", !!back);
   $("returnCall").hidden = !back;
   if (back) $("returnCall").textContent = `${title()} · Zurück zum Anruf`;
-  ({ home: renderHome, calls: renderCalls, chats: renderChats, friends: renderFriends, pick: renderPick, chat: renderChat, call: () => call && renderCall() })[view]?.();
+  ({ home: renderHome, calls: renderCalls, chats: renderChats, friends: renderFriends, reels: renderReels, comments: renderComments, pick: renderPick, chat: renderChat, call: () => call && renderCall() })[view]?.();
 }
 
 const byName = (a, b) => a.name.localeCompare(b.name);
@@ -444,6 +555,29 @@ function renderChat() {
   if (atEnd) box.scrollTop = 1e9;
 }
 
+function renderReels() {
+  const r = reel();
+  $("reelInfo").hidden = $("reelSide").hidden = $("stage").hidden = !r;
+  if (!r) $("film").hidden = true;
+  $("reelHint").textContent = !reels ? "Lädt …" : !r ? "Noch keine Reels. Aufnehmen kannst du sie im Spiel auf dem Handy." : talking() ? "Reels pausieren im Anruf" : $("film").hidden ? "Lädt …" : "";
+  if (!r) return;
+  const [who, time, caption] = $("reelInfo").children;
+  who.textContent = r.by.id === me ? "Du" : r.by.name;
+  time.textContent = when(r.time);
+  caption.textContent = r.caption;
+  $("stage").firstChild.toggleAttribute("hidden", !reelPaused);
+  $("stage").setAttribute("aria-label", reelPaused ? "Abspielen" : "Pause");
+  $("like").setAttribute("aria-pressed", r.liked);
+  $("like").lastChild.textContent = r.likes;
+  $("openComments").lastChild.textContent = r.comments;
+  $("dropReel").hidden = r.by.id !== me;
+}
+
+function renderComments() {
+  const rows = comments.map(c => el("li", { className: "row" }, face(c.by.id), el("div", { className: "main" }, el("b", {}, c.by.id === me ? "Du" : c.by.name), el("p", {}, c.text)), el("time", {}, when(c.time))));
+  $("commentList").replaceChildren(...rows.length ? rows : [el("li", { className: "empty" }, "Schreib den ersten Kommentar.")]);
+}
+
 const REASONS = { busy: "Besetzt", offline: "Nicht erreichbar", declined: "Anruf abgelehnt", missed: "Keine Antwort", elsewhere: "Auf anderem Gerät angenommen", lost: "Verbindung getrennt" };
 
 function tile(m) {
@@ -490,7 +624,7 @@ function renderCall() {
 }
 
 let toastTimer;
-function toast(text, onclick = null, title = "Blockphone") {
+function toast(text, onclick = null, title = "BallersPhone") {
   $("toast").firstChild.textContent = title;
   $("toast").lastChild.textContent = text;
   $("toast").onclick = () => { $("toast").hidden = true; onclick?.(); };
@@ -520,7 +654,36 @@ $("unpair").onclick = () => {
 $("openCalls").onclick = () => show("calls");
 $("openChats").onclick = () => show("chats");
 $("openFriends").onclick = () => show("friends");
-document.querySelectorAll(".back").forEach(b => b.onclick = () => show(view === "chat" ? "chats" : view === "pick" ? talking() ? "call" : "calls" : "home"));
+document.querySelectorAll(".back").forEach(b => b.onclick = () => show(view === "comments" ? "reels" : view === "chat" ? "chats" : view === "pick" ? talking() ? "call" : "calls" : "home"));
+$("openReels").onclick = openReels;
+let swipe = null;
+$("stage").onpointerdown = e => { delete $("stage").dataset.swiped; swipe = e.clientY; $("stage").setPointerCapture(e.pointerId); };
+$("stage").onpointerup = e => {
+  const by = swipe === null ? 0 : swipe - e.clientY;
+  swipe = null;
+  if (Math.abs(by) > 40) { reelMoved = 0; moveReel(Math.sign(by)); $("stage").dataset.swiped = 1; }
+};
+$("stage").onclick = () => {
+  if ($("stage").dataset.swiped) return delete $("stage").dataset.swiped;
+  unlockAudio();
+  reelPaused = !reelPaused;
+  render();
+};
+$("stage").onwheel = e => moveReel(Math.sign(e.deltaY));
+addEventListener("keydown", e => {
+  const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (by && view === "reels") { e.preventDefault(); moveReel(by); }
+});
+$("like").onclick = () => sendJson({ op: "like", id: reel().id, on: !reel().liked });
+$("openComments").onclick = () => { comments = []; sendJson({ op: "comments", id: reel().id }); show("comments"); };
+$("dropReel").onclick = () => confirm("Dieses Reel löschen?") && sendJson({ op: "reel_delete", id: reel().id });
+$("commentForm").onsubmit = e => {
+  e.preventDefault();
+  const text = $("comment").value.trim();
+  if (!text) return;
+  sendJson({ op: "comment", id: reel().id, text });
+  $("comment").value = "";
+};
 $("group").onclick = $("add-b").onclick = openPick;
 setInterval(() => view === "home" && renderHome(), 5000);
 $("chatCall").onclick = () => dial([peer], false);

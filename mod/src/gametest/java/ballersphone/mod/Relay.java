@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -22,7 +22,7 @@ final class Relay implements AutoCloseable {
 
     Relay(Path dir) throws Exception {
         process = new ProcessBuilder("node", "node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "127.0.0.1", "--port", "8796",
-                "--persist-to", Files.createTempDirectory("blockphone").toString(), "--var", "TEST_KEY:" + b64(mojang.getPublic().getEncoded()))
+                "--persist-to", Files.createTempDirectory("ballersphone").toString(), "--var", "TEST_KEY:" + b64(mojang.getPublic().getEncoded()))
                 .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(Path.of("relay.log").toFile()).start();
         Runtime.getRuntime().addShutdownHook(new Thread(this::close)); // auch nach einem Absturz
         for (int i = 0; !Files.readString(Path.of("relay.log")).contains("Ready on"); i++) {

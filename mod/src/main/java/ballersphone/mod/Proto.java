@@ -1,9 +1,9 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 /** Rahmenformat wie in relay/src/worker.js: 1 Byte Typ, dann der Inhalt. Vom Relay kommt vor Ton und Bild der Platz des Absenders. */
 final class Proto {
-    static final byte JSON = 0, AUDIO = 1, VIDEO = 2;
-    static final int MAX_VIDEO = 30_000, MAX_TEXT = 500, MAX_MEMBERS = 8, SAMPLE_RATE = 16_000;
+    static final byte JSON = 0, AUDIO = 1, VIDEO = 2, REEL = 3;
+    static final int MAX_VIDEO = 30_000, MAX_TEXT = 500, MAX_CAPTION = 200, MAX_MEMBERS = 8, SAMPLE_RATE = 16_000;
 
     private Proto() {}
 

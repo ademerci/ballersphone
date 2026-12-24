@@ -1,4 +1,4 @@
-package blockphone.mod.mixin;
+package ballersphone.mod.mixin;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.client.renderer.GameRenderer;
@@ -11,5 +11,5 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface GameRendererAccessor {
     @Mutable
     @Accessor("mainRenderTarget")
-    void blockphone$setMainRenderTarget(RenderTarget target);
+    void ballersphone$setMainRenderTarget(RenderTarget target);
 }

@@ -27,13 +27,13 @@ before(async () => {
 after(() => { server.removeAllListeners("exit"); server.kill(); });
 
 class Dev {
-  got = []; frames = []; closed = null;
+  got = []; frames = []; clips = []; closed = null;
   async open() {
     this.ws = new WebSocket(`ws://${HOST}`);
     this.ws.binaryType = "arraybuffer";
     this.ws.onmessage = e => {
       const f = new Uint8Array(e.data);
-      f[0] ? this.frames.push(f) : this.got.push(JSON.parse(new TextDecoder().decode(f.subarray(1))));
+      f[0] === 3 ? this.clips.push(f) : f[0] ? this.frames.push(f) : this.got.push(JSON.parse(new TextDecoder().decode(f.subarray(1))));
     };
     this.ws.onclose = e => this.closed = e.code;
     this.nonce = (await this.next("challenge")).nonce;
@@ -165,6 +165,57 @@ test("Gruppenanruf mit Nachholen, Auflegen und Abbruch", async () => {
   const again = await join_(12, "Emil");
   assert.equal(again.welcome.calls.length, 2);
   assert.equal(again.welcome.calls[0].with.length, 3);
+});
+
+const clip = (n = 3, ms = 1000, head = 0xff) => {
+  const jpg = Buffer.concat([Buffer.from([head, 0xd8, 0xff]), Buffer.alloc(97, 5)]), h = Buffer.from([1, 0, n, ms >> 8, ms & 255]);
+  return Buffer.concat([h, ...Array.from({ length: n }, () => Buffer.concat([Buffer.from([0, 100]), jpg])), Buffer.alloc(1600, 0xff)]);
+};
+const post = (d, caption, c) => { const t = Buffer.from(caption), h = Buffer.alloc(3); h[0] = 3; h.writeUInt16BE(t.length, 1); d.ws.send(Buffer.concat([h, t, c])); };
+
+test("Reels: posten, ansehen, liken, kommentieren, löschen, nur unter Freunden", async () => {
+  const [j, k, l] = await Promise.all([join_(31, "Jana"), join_(32, "Kai"), join_(33, "Lara")]);
+  await befriend(j, k, "Kai", id(31));
+  for (const bad of [clip(3, 1000, 0), clip(0), clip(3, 60000), clip().subarray(0, 60), Buffer.alloc(0)]) { post(j, "x", bad); assert.match((await j.next("notice")).text, /nicht gepostet/); }
+  post(j, "x".repeat(201), clip());
+  await j.next("notice");
+  post(j, " Mein Haus ", clip());
+  const { reel, fresh } = await k.next("reel");
+  assert.deepEqual([reel.caption, reel.by.name, reel.seconds, reel.likes, fresh], ["Mein Haus", "Jana", 1, 0, true]);
+  post(j, "zu schnell", clip());
+  assert.match((await j.next("notice")).text, /Warte/);
+  k.send({ op: "reel_get", id: reel.id });
+  await k.wait(() => k.clips.length, "Video");
+  assert.deepEqual(Buffer.from(k.clips[0].subarray(5)), clip());
+  assert.equal(Buffer.from(k.clips[0]).readUInt32BE(1), reel.id);
+  k.send({ op: "like", id: reel.id, on: true }).send({ op: "like", id: reel.id, on: true });
+  const liked = (await j.next("reel", o => o.reel.likes === 1)).reel;
+  assert.equal(liked.liked, false);
+  k.send({ op: "comment", id: reel.id, text: "stark" });
+  assert.equal((await k.next("comments")).comments[0].text, "stark");
+  l.send({ op: "reels" }).send({ op: "reel_get", id: reel.id }).send({ op: "like", id: reel.id, on: true }).send({ op: "comments", id: reel.id }).send({ op: "reel_delete", id: reel.id });
+  assert.equal((await l.next("reels")).reels.length, 0);
+  await l.next("unreel");
+  k.send({ op: "reel_delete", id: reel.id }).send({ op: "reels" });
+  const mine = (await k.next("reels")).reels;
+  assert.deepEqual([mine.length, mine[0].likes, mine[0].liked, mine[0].comments], [1, 1, true, 1]);
+  await settle();
+  assert.equal(l.clips.length, 0);
+  assert.ok(!l.got.some(o => ["reel", "comments"].includes(o.op)), "Fremde sehen nichts");
+  j.send({ op: "reel_delete", id: reel.id });
+  await k.next("unreel");
+  // Größtes Reel, das die Mod aufnimmt: 15 s mit 150 Bildern zu 10,5 KB und Ton.
+  const frame = Buffer.alloc(10_502, 7);
+  frame.writeUInt16BE(10_500); frame[2] = 0xff; frame[3] = 0xd8;
+  const big = Buffer.concat([Buffer.from([1, 0, 150, 15000 >> 8, 15000 & 255]), ...Array(150).fill(frame), Buffer.alloc(240_000, 0xff)]);
+  await new Promise(r => setTimeout(r, 5100));
+  post(j, "groß", big);
+  const { reel: huge } = await k.next("reel", o => o.reel.caption === "groß");
+  k.clips.length = 0;
+  k.send({ op: "reel_get", id: huge.id });
+  await k.wait(() => k.clips.length, "großes Video");
+  assert.ok(big.equals(Buffer.from(k.clips[0].subarray(5))));
+  j.send({ op: "remove", id: id(32) });
 });
 
 test("klingelt höchstens 30 Sekunden und übersteht Müll", { timeout: 45_000 }, async () => {

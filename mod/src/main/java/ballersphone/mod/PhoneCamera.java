@@ -1,6 +1,6 @@
-package blockphone.mod;
+package ballersphone.mod;
 
-import blockphone.mod.mixin.GameRendererAccessor;
+import ballersphone.mod.mixin.GameRendererAccessor;
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -24,7 +24,7 @@ public final class PhoneCamera {
     static void capture() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || !mc.isGameLoadFinished() || mc.getWindow().isMinimized()) return;
-        if (target == null) target = new TextureTarget("Blockphone Kamera", W, H, true, GpuFormat.RGBA8_UNORM);
+        if (target == null) target = new TextureTarget("BallersPhone Kamera", W, H, true, GpuFormat.RGBA8_UNORM);
         GameRenderer gr = mc.gameRenderer;
         Window window = mc.getWindow();
         RenderTarget main = gr.mainRenderTarget();
@@ -37,13 +37,13 @@ public final class PhoneCamera {
             mc.options.setCameraType(Phone.frontCamera ? CameraType.THIRD_PERSON_FRONT : CameraType.FIRST_PERSON);
             window.setWidth(W);
             window.setHeight(H);
-            ((GameRendererAccessor) gr).blockphone$setMainRenderTarget(target);
+            ((GameRendererAccessor) gr).ballersphone$setMainRenderTarget(target);
             gr.update(DeltaTracker.ONE);
             gr.extract(DeltaTracker.ONE, true);
             gr.renderLevel(DeltaTracker.ONE);
             Screenshot.takeScreenshot(target, PhoneCamera::finish);
         } finally {
-            ((GameRendererAccessor) gr).blockphone$setMainRenderTarget(main);
+            ((GameRendererAccessor) gr).ballersphone$setMainRenderTarget(main);
             window.setWidth(w);
             window.setHeight(h);
             mc.options.setCameraType(type);
@@ -55,12 +55,13 @@ public final class PhoneCamera {
 
     private static void finish(NativeImage shot) {
         try (shot) {
-            if (!Phone.sendsVideo()) return;
+            if (!Phone.sendsVideo() && !Reels.filming()) return;
             BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
             img.setRGB(0, 0, W, H, shot.getPixels(), 0, W);
             preview = img;
             Phone.dirty = true;
-            Media.encodeAndSend(img, Phone.group());
+            if (Phone.sendsVideo()) Media.encodeAndSend(img, Phone.group());
+            else if (Reels.running()) Media.encodeReel(img);
         }
     }
 }

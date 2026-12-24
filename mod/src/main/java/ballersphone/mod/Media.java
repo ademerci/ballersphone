@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import net.minecraft.client.Minecraft;
 import org.slf4j.LoggerFactory;
@@ -15,7 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.*;
 
-/** Mikrofon, Lautsprecher und JPEG-Bilder. Das Mikrofon ist nur im Gespräch und ohne Stummschaltung offen. */
+/** Mikrofon, Lautsprecher und JPEG-Bilder. Das Mikrofon ist nur im Gespräch oder bei einer Reel-Aufnahme und ohne Stummschaltung offen. */
 final class Media {
     private static final AudioFormat FORMAT = new AudioFormat(Proto.SAMPLE_RATE, 16, 1, true, false);
     private static final int CHUNK = Proto.SAMPLE_RATE * 80 / 1000, STEP = CHUNK / 4;
@@ -29,7 +29,7 @@ final class Media {
 
     private static ExecutorService worker(String name, int queue) {
         return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue), r -> {
-            Thread t = new Thread(r, "blockphone-" + name);
+            Thread t = new Thread(r, "ballersphone-" + name);
             t.setDaemon(true);
             return t;
         }, new ThreadPoolExecutor.DiscardPolicy());
@@ -37,7 +37,7 @@ final class Media {
 
     static void start() {
         stop();
-        Thread t = new Thread(Media::mix, "blockphone-speaker");
+        Thread t = new Thread(Media::mix, "ballersphone-speaker");
         t.setDaemon(true);
         mixer = t;
         t.start();
@@ -47,8 +47,8 @@ final class Media {
     /** Stumm heißt: Mikrofon wirklich zu, nicht nur nichts gesendet. */
     static void microphone() {
         mic = null;
-        if (Phone.muted || Phone.call != Phone.CallState.ACTIVE) return;
-        Thread t = new Thread(Media::record, "blockphone-mic");
+        if (Phone.muted || Phone.call != Phone.CallState.ACTIVE && !Reels.running()) return;
+        Thread t = new Thread(Media::record, "ballersphone-mic");
         t.setDaemon(true);
         mic = t;
         t.start();
@@ -74,10 +74,11 @@ final class Media {
                     mu[i] = Proto.toMulaw((short) (pcm[2 * i] & 0xff | pcm[2 * i + 1] << 8));
                 mc.execute(() -> {
                     if (Phone.call == Phone.CallState.ACTIVE) Net.send(Proto.AUDIO, mu);
+                    else Reels.sound(mu);
                 });
             }
         } catch (LineUnavailableException | IllegalArgumentException e) {
-            LoggerFactory.getLogger("blockphone").warn("Kein Mikrofon", e);
+            LoggerFactory.getLogger("ballersphone").warn("Kein Mikrofon", e);
             mc.execute(() -> {
                 Phone.muted = true;
                 Phone.sendState();
@@ -125,7 +126,7 @@ final class Media {
                 line.write(pcm, 0, pcm.length); // wartet, bis Platz ist, und gibt so den Takt vor
             }
         } catch (LineUnavailableException | IllegalArgumentException e) {
-            LoggerFactory.getLogger("blockphone").warn("Keine Tonausgabe", e);
+            LoggerFactory.getLogger("ballersphone").warn("Keine Tonausgabe", e);
         }
     }
 
@@ -140,17 +141,68 @@ final class Media {
                     g.drawImage(full, 0, 0, img.getWidth(), img.getHeight(), null);
                     g.dispose();
                 }
-                byte[] jpg = jpeg(img);
+                byte[] jpg = jpeg(img, Proto.MAX_VIDEO);
                 Minecraft.getInstance().execute(() -> {
                     if (jpg != null && Phone.sendsVideo() && Phone.call == Phone.CallState.ACTIVE) Net.send(Proto.VIDEO, jpg);
                 });
             } catch (IOException e) {
-                LoggerFactory.getLogger("blockphone").warn("Bild nicht kodierbar", e);
+                LoggerFactory.getLogger("ballersphone").warn("Bild nicht kodierbar", e);
             }
         });
     }
 
-    static byte[] jpeg(BufferedImage img) throws IOException {
+    static void encodeReel(BufferedImage img) {
+        ENCODER.execute(() -> {
+            try {
+                byte[] jpg = jpeg(img, Reels.MAX_FRAME);
+                if (jpg != null) Minecraft.getInstance().execute(() -> Reels.frame(jpg));
+            } catch (IOException e) {
+                LoggerFactory.getLogger("ballersphone").warn("Bild nicht kodierbar", e);
+            }
+        });
+    }
+
+    static void decodeReel(byte[] jpg, java.util.function.Consumer<BufferedImage> then) {
+        DECODER.execute(() -> {
+            try {
+                BufferedImage img = readJpeg(jpg, 0);
+                if (img != null) Minecraft.getInstance().execute(() -> then.accept(img));
+            } catch (IOException | RuntimeException e) {
+                // Kaputtes Bild: überspringen.
+            }
+        });
+    }
+
+    private static volatile Thread clip;
+
+    /** Spielt den Ton eines Reels einmal ab; null hält an. */
+    static void sound(byte[] mulaw) {
+        clip = null;
+        if (mulaw == null || mulaw.length == 0) return;
+        Thread t = new Thread(() -> {
+            try (SourceDataLine line = AudioSystem.getSourceDataLine(FORMAT)) {
+                line.open(FORMAT, CHUNK * 3);
+                line.start();
+                byte[] pcm = new byte[STEP * 2];
+                for (int at = 0; at < mulaw.length && clip == Thread.currentThread(); at += STEP) {
+                    for (int i = 0; i < STEP; i++) {
+                        int s = at + i < mulaw.length ? Proto.fromMulaw(mulaw[at + i]) : 0;
+                        pcm[2 * i] = (byte) s;
+                        pcm[2 * i + 1] = (byte) (s >> 8);
+                    }
+                    line.write(pcm, 0, pcm.length);
+                }
+                if (clip == Thread.currentThread()) line.drain();
+            } catch (LineUnavailableException | IllegalArgumentException e) {
+                LoggerFactory.getLogger("ballersphone").warn("Keine Tonausgabe", e);
+            }
+        }, "ballersphone-reel");
+        t.setDaemon(true);
+        clip = t;
+        t.start();
+    }
+
+    static byte[] jpeg(BufferedImage img, int max) throws IOException {
         for (float quality = 0.6f; quality > 0.1f; quality -= 0.2f) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream(Proto.MAX_VIDEO);
             ImageWriter w = ImageIO.getImageWritersByFormatName("jpeg").next();
@@ -163,7 +215,7 @@ final class Media {
             } finally {
                 w.dispose();
             }
-            if (bytes.size() <= Proto.MAX_VIDEO) return bytes.toByteArray();
+            if (bytes.size() <= max) return bytes.toByteArray();
         }
         return null;
     }

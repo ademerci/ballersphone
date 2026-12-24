@@ -1,1 +1,1 @@
-{"schemaVersion":1,"id":"blockphone-gametest","version":"1.0.0","entrypoints":{"fabric-client-gametest":["blockphone.mod.PhoneTest"]},"depends":{"blockphone":"*"}}
+{"schemaVersion":1,"id":"ballersphone-gametest","version":"1.0.0","entrypoints":{"fabric-client-gametest":["ballersphone.mod.PhoneTest"]},"depends":{"ballersphone":"*"}}

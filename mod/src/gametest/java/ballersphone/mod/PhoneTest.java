@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.*;
@@ -19,9 +19,9 @@ public final class PhoneTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
         ctx = context;
-        try (Relay r = new Relay(Path.of(System.getProperty("blockphone.relay")))) {
+        try (Relay r = new Relay(Path.of(System.getProperty("ballersphone.relay")))) {
             relay = r;
-            Files.writeString(Files.createDirectories(Path.of("config")).resolve("blockphone-relay.txt"), "ws://" + Relay.HOST);
+            Files.writeString(Files.createDirectories(Path.of("config")).resolve("ballersphone-relay.txt"), "ws://" + Relay.HOST);
             Net.identity = r.identity(1, "Player");
             ctx.runOnClient(mc -> Net.init());
             run();
@@ -32,15 +32,16 @@ public final class PhoneTest implements FabricClientGameTest {
 
     private void run() throws Exception {
         // Mit -Pweb echtes Gelände statt flacher Welt, damit fehlende Chunks auffallen würden.
-        try (var world = ctx.worldBuilder().setUseConsistentSettings(!Boolean.getBoolean("blockphone.web")).create()) {
+        try (var world = ctx.worldBuilder().setUseConsistentSettings(!Boolean.getBoolean("ballersphone.web")).create()) {
             world.getServer().runCommand("time set 2000");
+            world.getServer().runCommand("give @a diamond_sword");
             ctx.waitFor(mc -> Phone.joined());
             ctx.waitTicks(100);
             Relay.Bot alex = relay.new Bot(2, "Alex"), mara = relay.new Bot(3, "Mara");
             String me = Relay.id(1);
             alex.op("{\"op\":\"add\",\"name\":\"player\"}");
             ctx.waitFor(mc -> Phone.banner != null);
-            ctx.getInput().pressKey(BlockphoneClient.OPEN);
+            ctx.getInput().pressKey(BallersPhoneClient.OPEN);
             ctx.waitFor(mc -> Phone.open);
             ctx.waitTicks(20);
             ctx.takeScreenshot("00-startseite");
@@ -66,7 +67,7 @@ public final class PhoneTest implements FabricClientGameTest {
             ctx.takeScreenshot("01-hinweis");
 
             System.out.println("MESSUNG fps ohne Kamera=" + ctx.computeOnClient(Minecraft::getFps));
-            ctx.getInput().pressKey(BlockphoneClient.OPEN);
+            ctx.getInput().pressKey(BallersPhoneClient.OPEN);
             ctx.waitFor(mc -> Phone.open && Phone.page == Phone.Page.CHAT);
             ctx.waitTicks(20);
             ctx.getInput().typeChars("Bin gleich da!");
@@ -95,10 +96,10 @@ public final class PhoneTest implements FabricClientGameTest {
             ctx.takeScreenshot("06-klingelt");
             // Im Test bleibt das Mikrofon des Rechners zu.
             ctx.runOnClient(mc -> Phone.muted = true);
-            ctx.getInput().pressKey(BlockphoneClient.ACCEPT);
+            ctx.getInput().pressKey(BallersPhoneClient.ACCEPT);
             ctx.waitFor(mc -> Phone.call == Phone.CallState.ACTIVE);
             for (int i = 0; i < 40; i++) {
-                alex.send(Proto.VIDEO, Media.jpeg(testImage(i)));
+                alex.send(Proto.VIDEO, Media.jpeg(testImage(i), Proto.MAX_VIDEO));
                 alex.send(Proto.AUDIO, silence());
                 ctx.waitTicks(2);
             }
@@ -111,7 +112,7 @@ public final class PhoneTest implements FabricClientGameTest {
             Files.write(Path.of("screenshots", "selfie.jpg"), java.util.Arrays.copyOfRange(shot, 2, shot.length));
             System.out.printf("MESSUNG Bilder/s=%.1f Bytes=%d fps=%d%n",
                     (alex.count(Proto.VIDEO) - before) / seconds, shot.length, ctx.computeOnClient(Minecraft::getFps));
-            ctx.getInput().pressKey(BlockphoneClient.OPEN);
+            ctx.getInput().pressKey(BallersPhoneClient.OPEN);
             ctx.waitTicks(20);
             ctx.takeScreenshot("08-im-gespraech-offen");
             click(col(2), PhoneUi.H - 155);
@@ -134,9 +135,10 @@ public final class PhoneTest implements FabricClientGameTest {
                     "Kamera zurückgesetzt");
 
             group(alex, mara);
+            reels(alex);
             // Beim Verlassen des Servers bleibt die Verbindung zum Relay bestehen.
             check(mc -> Phone.joined(), "verbunden");
-            if (Boolean.getBoolean("blockphone.web")) web(alex, mara);
+            if (Boolean.getBoolean("ballersphone.web")) web(alex, mara);
         }
         ctx.waitTicks(40);
         check(mc -> mc.level == null && Phone.joined() && Phone.contacts.size() == 2, "Relay überlebt den Serverwechsel");
@@ -148,7 +150,7 @@ public final class PhoneTest implements FabricClientGameTest {
 
     /** Gruppenanruf über die Auswahl im Handy, mit Bild von allen und Gehen eines Teilnehmers. */
     private void group(Relay.Bot alex, Relay.Bot mara) throws Exception {
-        if (!ctx.computeOnClient(mc -> Phone.open)) ctx.getInput().pressKey(BlockphoneClient.OPEN);
+        if (!ctx.computeOnClient(mc -> Phone.open)) ctx.getInput().pressKey(BallersPhoneClient.OPEN);
         ctx.waitFor(mc -> Phone.open);
         ctx.runOnClient(mc -> Phone.go(Phone.Page.PICK));
         ctx.waitTicks(15);
@@ -168,8 +170,8 @@ public final class PhoneTest implements FabricClientGameTest {
         ctx.waitFor(mc -> Phone.members.stream().noneMatch(Phone.Member::ringing));
         long before = mara.count(Proto.VIDEO), t = System.nanoTime();
         for (int i = 0; i < 40; i++) {
-            alex.send(Proto.VIDEO, Media.jpeg(testImage(i)));
-            mara.send(Proto.VIDEO, Media.jpeg(testImage(40 - i)));
+            alex.send(Proto.VIDEO, Media.jpeg(testImage(i), Proto.MAX_VIDEO));
+            mara.send(Proto.VIDEO, Media.jpeg(testImage(40 - i), Proto.MAX_VIDEO));
             mara.send(Proto.AUDIO, silence());
             ctx.waitTicks(2);
         }
@@ -191,6 +193,83 @@ public final class PhoneTest implements FabricClientGameTest {
         ctx.waitTicks(10);
     }
 
+    /** Reel eines Freundes ansehen, liken, kommentieren; dann ein eigenes aufnehmen und posten. */
+    private void reels(Relay.Bot alex) throws Exception {
+        List<byte[]> frames = new java.util.ArrayList<>();
+        for (int i = 0; i < 20; i++) frames.add(Media.jpeg(testImage(i * 2), Reels.MAX_FRAME));
+        post(alex, "Meine neue Burg ist fertig, kommt vorbei und schaut sie euch an!", new Reels.Clip(frames, silence(), 2000));
+        ctx.waitFor(mc -> Phone.banner != null && Phone.banner.text().contains("Reel"));
+        ctx.getInput().pressKey(BallersPhoneClient.OPEN);
+        ctx.waitFor(mc -> Phone.open);
+        ctx.runOnClient(mc -> Phone.go(Phone.Page.HOME));
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("20-startseite");
+        click(20 + 26, PhoneUi.H - 104 - 88);
+        ctx.waitFor(mc -> Phone.page == Phone.Page.REELS && Reels.shown != null);
+        click(PhoneUi.W - 25, PhoneUi.H - 218);
+        ctx.waitFor(mc -> Reels.current().liked() && Reels.current().likes() == 1);
+        ctx.waitTicks(5);
+        ctx.takeScreenshot("21-reel");
+        click(PhoneUi.W - 25, PhoneUi.H - 168);
+        check(mc -> Phone.page == Phone.Page.COMMENTS, "Kommentare");
+        ctx.getInput().typeChars("Sieht richtig gut aus");
+        ctx.waitTicks(3);
+        ctx.takeScreenshot("22-kommentar");
+        click(PhoneUi.W - 29, PhoneUi.BOTTOM - 17);
+        ctx.waitFor(mc -> Reels.comments.size() == 1);
+        ctx.waitTicks(3);
+        ctx.takeScreenshot("23-kommentare");
+        ctx.runOnClient(mc -> Phone.go(Phone.Page.REELS));
+        ctx.waitTicks(3);
+        check(mc -> Reels.current().comments() == 1, "Kommentar gezählt");
+        click(PhoneUi.W - 30, PhoneUi.TOP + 22);
+        ctx.waitFor(mc -> Phone.page == Phone.Page.RECORD && PhoneCamera.preview != null);
+        ctx.runOnClient(mc -> Phone.muted = true); // Im Test bleibt das Mikrofon des Rechners zu.
+        ctx.waitTicks(10);
+        ctx.takeScreenshot("24-aufnehmen");
+        click(PhoneUi.W / 2.0, PhoneUi.H - 90);
+        check(mc -> Reels.running(), "Aufnahme läuft");
+        ctx.waitTicks(10);
+        ctx.takeScreenshot("25-aufnahme");
+        ctx.runOnClient(mc -> mc.gui.screen().onClose());
+        ctx.waitTicks(40);
+        ctx.takeScreenshot("26-aufnahme-laufend");
+        ctx.getInput().pressKey(BallersPhoneClient.DECLINE);
+        ctx.waitFor(mc -> Reels.recorded != null);
+        System.out.println("MESSUNG Reel " + ctx.computeOnClient(mc -> Reels.recorded.frames().size() + " Bilder, " + Reels.recorded.ms() + " ms, " + Reels.recorded.pack().length + " Bytes"));
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("27-hand-ohne-handy");
+        ctx.getInput().pressKey(BallersPhoneClient.OPEN);
+        ctx.waitFor(mc -> Phone.open && Reels.shown != null);
+        ctx.getInput().typeChars("Mein erstes Reel");
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("28-posten");
+        byte[] mine = ctx.computeOnClient(mc -> Reels.recorded.pack());
+        click(PhoneUi.W - 60, PhoneUi.BOTTOM - 25);
+        ctx.waitFor(mc -> Phone.page == Phone.Page.REELS && Reels.feed.size() == 2 && Reels.shown != null);
+        ctx.waitTicks(5);
+        ctx.takeScreenshot("29-gepostet");
+        long id = alex.last("Mein erstes Reel").getAsJsonObject("reel").get("id").getAsLong();
+        alex.op("{\"op\":\"reel_get\",\"id\":" + id + "}");
+        ctx.waitFor(mc -> alex.count(Proto.REEL) == 1);
+        byte[] got = alex.got.stream().filter(f -> f[0] == Proto.REEL).findFirst().orElseThrow();
+        if (!java.util.Arrays.equals(mine, java.util.Arrays.copyOfRange(got, 5, got.length))) throw new AssertionError("Reel kommt verändert an");
+        if (Boolean.getBoolean("ballersphone.web")) {
+            ctx.runOnClient(mc -> mc.gui.screen().onClose());
+            return;
+        }
+        click(PhoneUi.W - 25, PhoneUi.H - 118);
+        click(PhoneUi.W - 25, PhoneUi.H - 118);
+        ctx.waitFor(mc -> Reels.feed.size() == 1);
+        ctx.runOnClient(mc -> mc.gui.screen().onClose());
+        ctx.waitTicks(10);
+    }
+
+    private static void post(Relay.Bot bot, String caption, Reels.Clip clip) {
+        byte[] text = caption.getBytes(StandardCharsets.UTF_8), body = clip.pack();
+        bot.send(Proto.REEL, java.nio.ByteBuffer.allocate(2 + text.length + body.length).putShort((short) text.length).put(text).put(body).array());
+    }
+
     /** Hält das Spiel offen und nimmt Befehle aus web-test/do an, damit die Web-App gegen die echte Mod läuft. */
     private void web(Relay.Bot alex, Relay.Bot mara) throws Exception {
         Path dir = Files.createDirectories(Path.of("web-test")), todo = dir.resolve("do");
@@ -201,7 +280,7 @@ public final class PhoneTest implements FabricClientGameTest {
         Files.writeString(dir.resolve("code.txt"), mara.await("\"code\"").get("code").getAsString());
         for (int i = 0; i < 2400; i++) {
             ctx.waitTicks(5);
-            alex.send(Proto.VIDEO, Media.jpeg(testImage(i)));
+            alex.send(Proto.VIDEO, Media.jpeg(testImage(i), Proto.MAX_VIDEO));
             if (!Files.exists(todo)) continue;
             String cmd = Files.readString(todo).strip();
             Files.delete(todo);

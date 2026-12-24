@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -32,7 +32,7 @@ public final class Phone {
 
     record Banner(String title, String text, String peer, long until) {}
 
-    enum Page { HOME, CALLS, CHATS, CHAT, FRIENDS, PICK, LINK, CALL, RECENTS }
+    enum Page { HOME, CALLS, CHATS, CHAT, FRIENDS, PICK, LINK, CALL, RECENTS, REELS, COMMENTS, RECORD }
 
     enum CallState { NONE, OUTGOING, RINGING, ACTIVE, ENDED }
 
@@ -71,11 +71,11 @@ public final class Phone {
 
     /** Sichtbar in der Hand, auch ohne geöffnete Bedienung. */
     static boolean visible() {
-        return open || call != CallState.NONE;
+        return open || call != CallState.NONE || Reels.running();
     }
 
     static boolean typing() {
-        return page == Page.CHAT || page == Page.FRIENDS;
+        return page == Page.CHAT || page == Page.FRIENDS || page == Page.COMMENTS || page == Page.RECORD && Reels.recorded != null;
     }
 
     static String name(String id) {
@@ -89,6 +89,7 @@ public final class Phone {
 
     static void reset() {
         Media.stop();
+        Reels.reset();
         contacts.clear();
         messages.clear();
         calls.clear();
@@ -116,8 +117,9 @@ public final class Phone {
             dirty = true;
         }
         if (ticks % 10 == 0) dirty = true;
+        Reels.tick();
         // In Gruppen seltener und kleiner, weil jeder alle anderen Bilder empfangen muss.
-        if (sendsVideo() && ticks % (group() ? 4 : 2) == 0) PhoneCamera.capture();
+        if ((sendsVideo() || Reels.filming()) && ticks % (group() ? 4 : 2) == 0) PhoneCamera.capture();
     }
 
     static boolean group() {
@@ -132,6 +134,7 @@ public final class Phone {
         if (f.length < 2) return;
         if (f[0] == Proto.JSON)
             handle(JsonParser.parseString(new String(f, 1, f.length - 1, StandardCharsets.UTF_8)).getAsJsonObject());
+        else if (f[0] == Proto.REEL) Reels.receive(f);
         else if (call == CallState.ACTIVE && f[0] == Proto.AUDIO) Media.play(f);
         else if (call == CallState.ACTIVE && f[0] == Proto.VIDEO) Media.decode(f);
     }
@@ -159,6 +162,7 @@ public final class Phone {
             case "uncontact" -> {
                 String id = o.get("id").getAsString();
                 contacts.remove(id);
+                Reels.forget(id);
                 picked.remove(id);
                 if (page == Page.CHAT && chatPeer.equals(id)) go(Page.CHATS);
             }
@@ -189,7 +193,11 @@ public final class Phone {
                 sound(SoundEvents.NOTE_BLOCK_PLING, 0.5f);
             }
             case "code" -> linkCode = o.get("code").getAsString();
-            case "notice" -> notice("Blockphone", o.get("text").getAsString(), "");
+            case "reels", "reel", "unreel", "comments" -> Reels.handle(o);
+            case "notice" -> {
+                Reels.posting = false;
+                notice("BallersPhone", o.get("text").getAsString(), "");
+            }
             default -> { }
         }
     }
@@ -209,6 +217,7 @@ public final class Phone {
         boolean fresh = !inCall();
         call = next;
         if (fresh) {
+            if (Reels.running()) Reels.stop();
             muted = false;
             speaker = frontCamera = true;
             camera = video;
@@ -223,17 +232,20 @@ public final class Phone {
         }
     }
 
-    private static void notice(String title, String text, String peer) {
+    static void notice(String title, String text, String peer) {
         banner = new Banner(title, text, peer, System.currentTimeMillis() + 5000);
     }
 
     static void go(Page p) {
         if (page != p) PhoneUi.remember(page);
+        Page from = page;
         page = p;
         scroll = 0;
         draft = "";
         dirty = true;
         if (p == Page.PICK) picked.clear();
+        if (p == Page.REELS && from != Page.COMMENTS) Reels.open();
+        if (p == Page.RECORD) Reels.camera();
         if (p == Page.LINK) {
             linkCode = "";
             Net.send("link");
@@ -256,9 +268,14 @@ public final class Phone {
     }
 
     static void submit() {
+        if (page == Page.RECORD) {
+            Reels.post(draft.strip());
+            return;
+        }
         if (!draft.isBlank()) {
             if (page == Page.CHAT) Net.send("msg", "to", chatPeer, "text", draft.strip());
-            else Net.send("add", "name", draft.strip());
+            else if (page == Page.COMMENTS) Reels.comment(draft.strip());
+            else if (page == Page.FRIENDS) Net.send("add", "name", draft.strip());
         }
         draft = "";
         dirty = true;

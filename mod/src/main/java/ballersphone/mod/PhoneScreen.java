@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -9,7 +9,7 @@ import org.lwjgl.glfw.GLFW;
 /** Gibt Maus und Tastatur an das Handy, das weiter in der Welt gezeichnet wird. */
 final class PhoneScreen extends Screen {
     PhoneScreen() {
-        super(Component.literal("Blockphone"));
+        super(Component.literal("BallersPhone"));
         Phone.open = true;
         Phone.dirty = true;
     }
@@ -27,6 +27,7 @@ final class PhoneScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double dx, double dy) {
+        if (Phone.page == Phone.Page.REELS) Reels.move(dy < 0 ? 1 : -1);
         Phone.scroll = Math.max(0, Phone.scroll + (Phone.page == Phone.Page.CHAT ? dy : -dy) * 30);
         Phone.dirty = true;
         return true;
@@ -35,12 +36,14 @@ final class PhoneScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent e) {
         boolean typing = Phone.typing();
-        if (!typing && BlockphoneClient.OPEN.matches(e)) {
+        if (!typing && BallersPhoneClient.OPEN.matches(e)) {
             onClose();
             return true;
         }
-        if (!typing && BlockphoneClient.ACCEPT.matches(e)) Phone.accept();
-        if (!typing && BlockphoneClient.DECLINE.matches(e)) Phone.hangup();
+        if (!typing && BallersPhoneClient.ACCEPT.matches(e)) Phone.accept();
+        if (!typing && BallersPhoneClient.DECLINE.matches(e)) BallersPhoneClient.decline();
+        if (Phone.page == Phone.Page.REELS && e.key() == GLFW.GLFW_KEY_DOWN) Reels.move(1);
+        if (Phone.page == Phone.Page.REELS && e.key() == GLFW.GLFW_KEY_UP) Reels.move(-1);
         if (typing && e.key() == GLFW.GLFW_KEY_BACKSPACE && !Phone.draft.isEmpty())
             Phone.draft = Phone.draft.substring(0, Phone.draft.offsetByCodePoints(Phone.draft.length(), -1));
         if (typing && e.isPaste()) type(minecraft.keyboardHandler.getClipboard());
@@ -58,7 +61,7 @@ final class PhoneScreen extends Screen {
 
     private static void type(String s) {
         String text = Phone.draft + s.replaceAll("\\p{Cntrl}+", " ");
-        Phone.draft = text.length() > Proto.MAX_TEXT ? text.substring(0, Proto.MAX_TEXT) : text;
+        Phone.draft = text.substring(0, Math.min(text.length(), Phone.page == Phone.Page.CHAT ? Proto.MAX_TEXT : Proto.MAX_CAPTION));
         Phone.dirty = true;
     }
 

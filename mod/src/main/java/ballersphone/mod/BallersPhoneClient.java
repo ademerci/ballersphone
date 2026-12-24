@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -11,22 +11,22 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
-public final class BlockphoneClient implements ClientModInitializer {
+public final class BallersPhoneClient implements ClientModInitializer {
     private static final KeyMapping.Category KEYS =
-            KeyMapping.Category.register(Identifier.fromNamespaceAndPath("blockphone", "main"));
+            KeyMapping.Category.register(Identifier.fromNamespaceAndPath("ballersphone", "main"));
     static final KeyMapping OPEN = key("open", GLFW.GLFW_KEY_H);
     static final KeyMapping ACCEPT = key("accept", GLFW.GLFW_KEY_J);
     static final KeyMapping DECLINE = key("decline", GLFW.GLFW_KEY_N);
 
     private static KeyMapping key(String name, int code) {
-        return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.blockphone." + name, code, KEYS));
+        return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ballersphone." + name, code, KEYS));
     }
 
     @Override
     public void onInitializeClient() {
         Net.init();
-        ClientTickEvents.END_CLIENT_TICK.register(BlockphoneClient::tick);
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("blockphone", "banner"), (g, delta) -> banner(g));
+        ClientTickEvents.END_CLIENT_TICK.register(BallersPhoneClient::tick);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("ballersphone", "banner"), (g, delta) -> banner(g));
     }
 
     private static boolean seenWorld;
@@ -40,7 +40,12 @@ public final class BlockphoneClient implements ClientModInitializer {
         if (mc.player == null) return;
         while (OPEN.consumeClick()) open(mc);
         while (ACCEPT.consumeClick()) Phone.accept();
-        while (DECLINE.consumeClick()) Phone.hangup();
+        while (DECLINE.consumeClick()) decline();
+    }
+
+    static void decline() {
+        if (Reels.running()) Reels.stop();
+        else Phone.hangup();
     }
 
     private static void open(Minecraft mc) {
@@ -66,6 +71,9 @@ public final class BlockphoneClient implements ClientModInitializer {
             title = Phone.callTitle() + (Phone.video ? " · Videoanruf" : " · Anruf");
             text = "[" + ACCEPT.getTranslatedKeyMessage().getString() + "] Annehmen   ["
                     + DECLINE.getTranslatedKeyMessage().getString() + "] Ablehnen";
+        } else if (Reels.running()) {
+            title = "Aufnahme " + Reels.recordedMs() / 1000 + " von " + Reels.MAX_MS / 1000 + " s";
+            text = "[" + DECLINE.getTranslatedKeyMessage().getString() + "] Beenden";
         } else if (Phone.banner != null) {
             title = Phone.banner.title();
             text = Phone.banner.text();

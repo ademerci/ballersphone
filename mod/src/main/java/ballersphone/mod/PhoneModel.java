@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -21,8 +22,8 @@ import org.lwjgl.system.MemoryUtil;
 
 /** Das Handy in der Hand: Körper, Bildschirmtextur und Umrechnung der Maus auf den Bildschirm. */
 public final class PhoneModel {
-    private static final Identifier SCREEN = Identifier.fromNamespaceAndPath("blockphone", "dynamic/screen");
-    private static final Identifier BODY = Identifier.fromNamespaceAndPath("blockphone", "dynamic/body");
+    private static final Identifier SCREEN = Identifier.fromNamespaceAndPath("ballersphone", "dynamic/screen");
+    private static final Identifier BODY = Identifier.fromNamespaceAndPath("ballersphone", "dynamic/body");
     static final float HEIGHT = 0.8f, WIDTH = HEIGHT * PhoneUi.W / PhoneUi.H;
     private static final float DEPTH = 0.035f, RADIUS = WIDTH * PhoneUi.RADIUS / PhoneUi.W;
     private static final int CORNER = 6;
@@ -42,25 +43,30 @@ public final class PhoneModel {
         }
     }
 
-    /** Zeichnet das Handy statt der Hände; false, solange es ganz weggesteckt ist. */
-    public static boolean submit(PoseStack pose, SubmitNodeCollector out, LocalPlayer player, int light) {
+    public static boolean held() {
+        return shown >= 0.01f;
+    }
+
+    /** Zeichnet das Handy in der Nebenhand. */
+    public static void submit(PoseStack pose, SubmitNodeCollector out, LocalPlayer player, int light) {
         long now = System.nanoTime();
         float dt = Math.min(0.1f, (now - lastNanos) / 1e9f);
         lastNanos = now;
         float ease = 1 - (float) Math.exp(-dt * 11);
         shown += ((Phone.visible() ? 1 : 0) - shown) * ease;
         opened += ((Phone.open ? 1 : 0) - opened) * ease;
-        if (shown < 0.01f) return false;
+        if (!held()) return;
         updateTexture(now);
 
         pose.pushPose();
         float o = opened, down = (1 - shown) * 1.5f;
         var window = Minecraft.getInstance().getWindow();
         float aspect = (float) window.getWidth() / window.getHeight();
-        // Rechts neben der Schnellleiste, in schmalen Fenstern weiter innen statt abgeschnitten.
+        int side = player.getMainArm() == HumanoidArm.RIGHT ? -1 : 1;
+        // Seitlich neben der Schnellleiste, in schmalen Fenstern weiter innen statt abgeschnitten.
         float held = Math.min(0.8f, 0.73f * aspect - 0.24f), used = Math.min(0.6f, 0.5f * aspect - 0.2f);
-        pose.translate(held * (1 - o) + used * o, -0.17f * (1 - o) - down, -1.05f * (1 - o) - 0.72f * o);
-        pose.mulPose(Axis.YP.rotationDegrees(-14 * (1 - o) - 3 * o));
+        pose.translate(side * (held * (1 - o) + used * o), -0.17f * (1 - o) - down, -1.05f * (1 - o) - 0.72f * o);
+        pose.mulPose(Axis.YP.rotationDegrees(side * (-14 * (1 - o) - 3 * o)));
         pose.mulPose(Axis.XP.rotationDegrees(-6 * (1 - o) - 40 * (1 - shown)));
         last.set(RenderSystem.getModelViewStack()).mul(pose.last().pose());
 
@@ -72,24 +78,25 @@ public final class PhoneModel {
             corner(p, v, x, -y, z, 1, 1);
             corner(p, v, x, y, z, 1, 0);
         });
-        if (!player.isInvisible()) hand(pose, out, player, light);
+        if (!player.isInvisible()) hand(pose, out, player, light, side);
         pose.popPose();
-        return true;
     }
 
     private static void corner(PoseStack.Pose p, VertexConsumer v, float x, float y, float z, float u, float w) {
         v.addVertex(p, x, y, z).setColor(-1).setUv(u, w).setLight(LightCoordsUtil.FULL_BRIGHT);
     }
 
-    private static void hand(PoseStack pose, SubmitNodeCollector out, LocalPlayer player, int light) {
+    private static void hand(PoseStack pose, SubmitNodeCollector out, LocalPlayer player, int light, int side) {
         Minecraft mc = Minecraft.getInstance();
         pose.pushPose();
-        pose.translate(0.25f, -0.62f, -0.12f);
-        pose.mulPose(Axis.ZP.rotationDegrees(24));
+        pose.translate(side * 0.25f, -0.62f, -0.12f);
+        pose.mulPose(Axis.ZP.rotationDegrees(side * 24));
         pose.scale(0.72f, 0.72f, 0.72f);
-        pose.translate(0.3125f, 0, 0);
-        mc.getEntityRenderDispatcher().getPlayerRenderer(player).renderRightHand(pose, out, light,
-                player.getSkin().body().texturePath(), player.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE));
+        pose.translate(side * 0.3125f, 0, 0);
+        var renderer = mc.getEntityRenderDispatcher().getPlayerRenderer(player);
+        Identifier skin = player.getSkin().body().texturePath();
+        if (side > 0) renderer.renderRightHand(pose, out, light, skin, player.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE));
+        else renderer.renderLeftHand(pose, out, light, skin, player.isModelPartShown(PlayerModelPart.LEFT_SLEEVE));
         pose.popPose();
     }
 
@@ -131,9 +138,9 @@ public final class PhoneModel {
     private static void updateTexture(long now) {
         if (screen == null) {
             var textures = Minecraft.getInstance().getTextureManager();
-            screen = new Texture("Blockphone", PhoneUi.PX_W, PhoneUi.PX_H);
+            screen = new Texture("BallersPhone", PhoneUi.PX_W, PhoneUi.PX_H);
             textures.register(SCREEN, screen);
-            Texture body = new Texture("Blockphone Gehäuse", 1, 1);
+            Texture body = new Texture("BallersPhone Gehäuse", 1, 1);
             body.getPixels().setPixel(0, 0, -1);
             body.upload();
             textures.register(BODY, body);

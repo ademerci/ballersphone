@@ -1,6 +1,6 @@
-package blockphone.mod;
+package ballersphone.mod;
 
-import blockphone.mod.Phone.*;
+import ballersphone.mod.Phone.*;
 
 import java.awt.*;
 import java.awt.geom.*;
@@ -75,6 +75,9 @@ final class PhoneUi {
             case LINK -> link();
             case CALL -> call();
             case RECENTS -> recents();
+            case REELS -> reels();
+            case COMMENTS -> comments();
+            case RECORD -> record();
         }
         g.setClip(glass);
         if (Phone.inCall() && Phone.page != Page.CALL) {
@@ -108,10 +111,11 @@ final class PhoneUi {
         long requests = Phone.contacts.values().stream().filter(c -> c.status().equals("incoming")).count();
         app(2, "Freunde", new Color(0xe08a3c), 'u', requests, Page.FRIENDS);
         app(3, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
+        app(4, "Reels", new Color(0x14161d), 'r', 0, Page.REELS);
     }
 
     private static void app(int i, String label, Color c, char icon, long badge, Page p) {
-        int x = 20 + i * 59, y = H - 130;
+        int x = 20 + i % 4 * 59, y = H - 130 - i / 4 * 88;
         round(x, y, 52, 52, 14, c);
         icon(icon, x + 26, y + 26, 24, Color.WHITE);
         center(label, x + 26, y + 67, font(10, false), Color.WHITE);
@@ -120,6 +124,117 @@ final class PhoneUi {
             center("" + Math.min(badge, 99), x + 49, y + 7, font(10, true), Color.WHITE);
         }
         hit(x - 3, y - 6, 58, 80, () -> Phone.go(p));
+    }
+
+    private static void reels() {
+        Reels.Info r = Reels.current();
+        g.setColor(Color.BLACK);
+        g.fillRect(0, 0, W, H);
+        if (r == null) {
+            title("Reels", null);
+            button('+', R - 15, TOP + 22, 14, CARD, Color.WHITE, () -> Phone.go(Page.RECORD));
+            if (!Reels.loaded) return;
+            center("Noch keine Reels", W / 2, H / 2 - 40, font(15, true), TEXT);
+            center("Hier siehst du deine und die deiner Freunde.", W / 2, H / 2 - 20, font(10, false), DIM);
+            pill("Reel aufnehmen", H / 2, BLUE, () -> Phone.go(Page.RECORD));
+            return;
+        }
+        if (Reels.shown != null) cover(Reels.shown, 0, 0, W, H, false);
+        else center(Phone.inCall() ? "Reels pausieren im Anruf" : "Lädt …", W / 2, H / 2, font(12, false), DIM);
+        hit(0, 90, W, H - 130, () -> Reels.paused = !Reels.paused);
+        if (Reels.paused) icon('P', W / 2, H / 2, 60, new Color(255, 255, 255, 200));
+        shade();
+        title("Reels", null);
+        button('+', R - 15, TOP + 22, 14, new Color(0, 0, 0, 110), Color.WHITE, () -> Phone.go(Page.RECORD));
+        side('H', H - 220, r.liked() ? RED : Color.WHITE, "" + r.likes(), Reels::like);
+        side('m', H - 170, Color.WHITE, "" + r.comments(), Reels::openComments);
+        if (r.by().id().equals(Phone.me))
+            side('x', H - 120, Color.WHITE, Reels.deleting == r.id() ? "Löschen?" : "Löschen", Reels::delete);
+        List<String> lines = wrap(r.caption(), 175, font(11, false));
+        int n = Math.min(3, lines.size()), y = BOTTOM - 18 - n * 14;
+        avatar(r.by().id(), L + 13, y - 10, 13);
+        text(fit(r.by().id().equals(Phone.me) ? "Du" : r.by().name(), 110, font(13, true)), L + 33, y - 6, font(13, true), Color.WHITE);
+        for (int i = 0; i < n; i++) text(i == 2 && lines.size() > 3 ? fit(lines.get(i) + " ………", 175, font(11, false)) : lines.get(i), L, y + 20 + i * 14, font(11, false), Color.WHITE);
+        text(when(r.time()), L + 33, y + 5, font(9, false), new Color(0xd5dae4));
+    }
+
+    /** Dunkler Verlauf oben und unten, damit Schrift auf dem Bild lesbar bleibt. */
+    private static void shade() {
+        g.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 130, new Color(0, true)));
+        g.fillRect(0, 0, W, 130);
+        g.setPaint(new GradientPaint(0, H - 190, new Color(0, true), 0, H, new Color(0, 0, 0, 190)));
+        g.fillRect(0, H - 190, W, 190);
+    }
+
+    private static void side(char icon, int y, Color c, String label, Runnable r) {
+        icon(icon, R - 10, y, 24, c);
+        center(label, R - 10, y + 24, font(9, true), Color.WHITE);
+        hit(R - 34, y - 16, 48, 44, r);
+    }
+
+    private static void comments() {
+        title("Kommentare", Page.REELS);
+        double height = 0;
+        for (Reels.Comment c : Reels.comments) height += 30 + wrap(c.text(), 180, font(11, false)).size() * 14;
+        Shape old = g.getClip();
+        double y = list(height + 44);
+        g.setClip(old);
+        g.clipRect(0, TOP + 44, W, BOTTOM - TOP - 84);
+        if (Reels.comments.isEmpty()) text("Schreib den ersten Kommentar.", L, y + 14, font(12, false), DIM);
+        for (Reels.Comment c : Reels.comments) {
+            avatar(c.by().id(), L + 13, y + 15, 13);
+            text(fit(c.by().id().equals(Phone.me) ? "Du" : c.by().name(), 130, font(11, true)), L + 34, y + 12, font(11, true), TEXT);
+            right(when(c.time()), R, y + 12, font(9, false), DIM);
+            for (String s : wrap(c.text(), 180, font(11, false))) text(s, L + 34, (y += 14) + 12, font(11, false), TEXT);
+            y += 30;
+        }
+        g.setClip(old);
+        input("Kommentar", BOTTOM - 31);
+        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::submit);
+    }
+
+    /** Einzeiliges Eingabefeld, zeigt bei langem Text das Ende. */
+    private static void input(String hint, double y) {
+        round(L, y, R - L - 36, 29, 14, CARD);
+        List<String> lines = wrap(Phone.draft, 160, font(12, false));
+        boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
+        text(Phone.draft.isEmpty() ? hint : lines.getLast() + (blink ? "|" : ""), L + 12, y + 19, font(12, false), Phone.draft.isEmpty() ? DIM : TEXT);
+    }
+
+    private static void record() {
+        boolean running = Reels.running(), done = Reels.recorded != null;
+        BufferedImage img = done ? Reels.shown : PhoneCamera.preview;
+        g.setColor(Color.BLACK);
+        g.fillRect(0, 0, W, H);
+        if (img != null) cover(img, 0, 0, W, H, !done && Phone.frontCamera);
+        shade();
+        if (done) {
+            title("Neues Reel", null);
+            input("Beschreibung", BOTTOM - 84);
+            half("Verwerfen", L, 109, new Color(70, 78, 94, 230), Reels::discard);
+            half(Reels.posting ? "Wird gepostet …" : "Posten", L + 117, 109, BLUE, Phone::submit);
+            return;
+        }
+        if (running) {
+            double part = Math.min(1, Reels.recordedMs() / (double) Reels.MAX_MS);
+            round(L, TOP + 6, R - L, 4, 2, new Color(255, 255, 255, 90));
+            round(L, TOP + 6, (R - L) * part, 4, 2, RED);
+            center(clock(Reels.recordedMs() / 1000), W / 2, TOP + 30, font(15, true), Color.WHITE);
+            center("Handy schließen und loslaufen,", W / 2, H - 150, font(10, false), Color.WHITE);
+            center("die Aufnahme läuft weiter.", W / 2, H - 137, font(10, false), Color.WHITE);
+        } else {
+            title("Aufnehmen", Page.REELS);
+            button(Phone.muted ? 'M' : 'a', W / 2.0 - 70, H - 90, 18, Phone.muted ? new Color(70, 78, 94, 210) : new Color(255, 255, 255, 230),
+                    Phone.muted ? Color.WHITE : BG, () -> Phone.muted = !Phone.muted);
+            center(Phone.muted ? "Mikro aus" : "Mikro an", W / 2 - 70, H - 60, font(9, false), TEXT);
+            button('f', W / 2.0 + 70, H - 90, 18, new Color(70, 78, 94, 210), Color.WHITE, () -> Phone.frontCamera = !Phone.frontCamera);
+            center("Drehen", W / 2 + 70, H - 60, font(9, false), TEXT);
+        }
+        circle(W / 2.0, H - 90, 30, Color.WHITE);
+        circle(W / 2.0, H - 90, 27, Color.BLACK);
+        if (running) round(W / 2.0 - 11, H - 101, 22, 22, 5, RED);
+        else circle(W / 2.0, H - 90, 24, RED);
+        hit(W / 2.0 - 32, H - 122, 64, 64, running ? Reels::stop : Reels::record);
     }
 
     private static void calls() {
@@ -291,7 +406,7 @@ final class PhoneUi {
     private static void link() {
         title("Smartphone koppeln", null);
         int y = TOP + 80;
-        for (String s : wrap("Öffne ademerci.github.io/blockphone auf deinem Smartphone und gib diesen Code ein. Er gilt fünf Minuten und nur einmal.", R - L, font(12, false))) {
+        for (String s : wrap("Öffne ademerci.github.io/ballersphone auf deinem Smartphone und gib diesen Code ein. Er gilt fünf Minuten und nur einmal.", R - L, font(12, false))) {
             text(s, L, y, font(12, false), DIM);
             y += 17;
         }
@@ -352,8 +467,8 @@ final class PhoneUi {
         if (s == CallState.RINGING) {
             button('p', W / 2.0 + 58, H - 105, 29, GREEN, Color.WHITE, Phone::accept);
             button('e', W / 2.0 - 58, H - 105, 29, RED, Color.WHITE, Phone::hangup);
-            center("Annehmen [" + BlockphoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(10, false), TEXT);
-            center("Ablehnen [" + BlockphoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(10, false), TEXT);
+            center("Annehmen [" + BallersPhoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(10, false), TEXT);
+            center("Ablehnen [" + BallersPhoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(10, false), TEXT);
         } else if (s == CallState.ACTIVE || s == CallState.OUTGOING) {
             if (s == CallState.ACTIVE && !group && Phone.camera && PhoneCamera.preview != null) {
                 Shape old = g.getClip();
@@ -533,6 +648,18 @@ final class PhoneUi {
             case 'l' -> {
                 g.draw(new RoundRectangle2D.Double(-6, -11, 12, 22, 5, 5));
                 g.draw(new Line2D.Double(-1, 7, 1, 7));
+            }
+            case 'H' -> {
+                Path2D p = new Path2D.Double();
+                p.moveTo(0, 10);
+                p.curveTo(-18, -2, -10, -13, 0, -5);
+                p.curveTo(10, -13, 18, -2, 0, 10);
+                g.fill(p);
+            }
+            case 'P' -> g.fill(poly(-6, -9, 10, 0, -6, 9));
+            case 'r' -> {
+                g.draw(new RoundRectangle2D.Double(-10, -11, 20, 22, 7, 7));
+                g.fill(poly(-3, -5, 6, 0, -3, 5));
             }
             case '+' -> {
                 g.draw(new Line2D.Double(-8, 0, 8, 0));

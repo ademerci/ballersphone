@@ -5,5 +5,5 @@ pluginManagement {
         mavenCentral()
     }
 }
-rootProject.name = 'blockphone'
+rootProject.name = 'ballersphone'
 include 'mod'

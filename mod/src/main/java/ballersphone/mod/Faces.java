@@ -1,4 +1,4 @@
-package blockphone.mod;
+package ballersphone.mod;
 
 import net.minecraft.client.Minecraft;
 

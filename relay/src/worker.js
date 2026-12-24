@@ -1,15 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyPlayer } from "./auth.js";
 
-const JSON_ = 0, AUDIO = 1, VIDEO = 2;
-const MAX = { [JSON_]: 16_384, [AUDIO]: 4_096, [VIDEO]: 30_000 };
+const JSON_ = 0, AUDIO = 1, VIDEO = 2, REEL = 3;
+const MAX = { [JSON_]: 16_384, [AUDIO]: 4_096, [VIDEO]: 30_000, [REEL]: 1_900_000 };
+const MAX_CAPTION = 200, MAX_REELS = 20, MAX_REEL_BYTES = 700_000_000, MAX_COMMENTS = 200;
 const MAX_TEXT = 500, MAX_MEMBERS = 8, MAX_CONTACTS = 200;
 const RING_MS = 30_000, LOGIN_MS = 15_000, CODE_MS = 300_000;
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export default {
   fetch(request, env) {
-    if (request.headers.get("Upgrade") !== "websocket") return new Response("Blockphone-Vermittlung läuft.\n");
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("BallersPhone-Vermittlung läuft.\n");
     // shortcut: ein Objekt für alle, reicht für etwa 20 bis 30 gleichzeitige Gespräche; darüber je Anruf ein eigenes.
     return env.HUB.get(env.HUB.idFromName("hub"), { locationHint: "weur" }).fetch(request);
   },
@@ -18,6 +19,23 @@ export default {
 const random = n => crypto.getRandomValues(new Uint8Array(n));
 const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async s => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
+/** Dauer eines Reels in ms, 0 wenn es kaputt ist. Aufbau: 1, Bildzahl, Dauer, je Bild Länge und JPEG, Rest Ton. */
+export function clipMs(c) {
+  const v = new DataView(c.buffer, c.byteOffset, c.length);
+  if (c.length < 5 || c[0] !== 1) return 0;
+  const n = v.getUint16(1), ms = v.getUint16(3);
+  if (n < 1 || n > 200 || ms < 300 || ms > 16_000) return 0;
+  let at = 5;
+  for (let i = 0; i < n; i++) {
+    if (at + 2 > c.length) return 0;
+    const len = v.getUint16(at);
+    at += 2;
+    if (len < 4 || len > 12_000 || at + len > c.length || c[at] !== 0xff || c[at + 1] !== 0xd8) return 0;
+    at += len;
+  }
+  return c.length - at <= 17 * 16_000 ? ms : 0;
+}
+
 const seconds = since => since ? Math.floor((Date.now() - since) / 1000) : 0;
 
 export class Hub extends DurableObject {
@@ -40,6 +58,11 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS calllog_user ON calllog(user);
       CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY, user TEXT);
       CREATE TABLE IF NOT EXISTS codes(code TEXT PRIMARY KEY, user TEXT, expires INTEGER);
+      CREATE TABLE IF NOT EXISTS reels(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT, caption TEXT, time INTEGER, ms INTEGER, size INTEGER, clip BLOB);
+      CREATE INDEX IF NOT EXISTS reels_user ON reels(user, id);
+      CREATE TABLE IF NOT EXISTS likes(reel INTEGER, user TEXT, PRIMARY KEY(reel, user)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY, reel INTEGER, user TEXT, text TEXT, time INTEGER);
+      CREATE INDEX IF NOT EXISTS comments_reel ON comments(reel);
       CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);`);
     // Schläft das Objekt ein, bleiben die Verbindungen offen; hier wird ihr Zustand wiederhergestellt.
     for (const ws of ctx.getWebSockets()) {
@@ -105,8 +128,9 @@ export class Hub extends DurableObject {
       return this.drop(ws, 4001, "login");
     }
     const now = Date.now();
-    if (now - (s.window ?? 0) >= 1000) Object.assign(s, { window: now, count: 0, json: 0 });
+    if (now - (s.window ?? 0) >= 1000) Object.assign(s, { window: now, count: 0, json: 0, clips: 0 });
     if (++s.count > 60 || type === JSON_ && ++s.json > 20) return;
+    if (type === REEL) return this.post(ws, s, f);
     if (type !== JSON_) return this.media(s, f);
     try {
       this.handle(ws, s.user, JSON.parse(new TextDecoder().decode(f.subarray(1))));
@@ -203,6 +227,39 @@ export class Hub extends DurableObject {
         this.sql.exec("DELETE FROM tokens WHERE user = ?", me);
         for (const [x, s] of [...this.info]) if (s.user === me && x !== ws) this.drop(x, 4001, "login");
         return this.notice(ws, "Alle Smartphones wurden getrennt");
+      case "reels": return this.send(ws, { op: "reels", reels: this.feed(me) });
+      case "reel_get": {
+        const s = this.info.get(ws), r = this.reel(o.id, me);
+        if (!r) return this.send(ws, { op: "unreel", id: Number(o.id) });
+        if (++s.clips > 5) return;
+        const clip = new Uint8Array(this.row("SELECT clip FROM reels WHERE id = ?", r.id).clip), out = new Uint8Array(clip.length + 5);
+        out[0] = REEL;
+        new DataView(out.buffer).setUint32(1, r.id);
+        out.set(clip, 5);
+        return this.raw(ws, out);
+      }
+      case "like": {
+        const r = this.reel(o.id, me);
+        if (!r) return;
+        this.sql.exec(o.on ? "INSERT OR IGNORE INTO likes VALUES(?, ?)" : "DELETE FROM likes WHERE reel = ? AND user = ?", r.id, me);
+        return this.showReel(r);
+      }
+      case "comments": {
+        const r = this.reel(o.id, me);
+        return r && this.send(ws, this.comments(r.id));
+      }
+      case "comment": {
+        const r = this.reel(o.id, me), text = String(o.text).trim();
+        if (!r || !text || text.length > MAX_CAPTION) return this.notice(ws, "Kommentar konnte nicht gesendet werden");
+        if (this.row("SELECT count(*) AS n FROM comments WHERE reel = ?", r.id).n >= MAX_COMMENTS) return this.notice(ws, "Dieses Reel hat schon zu viele Kommentare");
+        this.sql.exec("INSERT INTO comments(reel, user, text, time) VALUES(?, ?, ?, ?)", r.id, me, text, now);
+        this.send(ws, this.comments(r.id));
+        return this.showReel(r);
+      }
+      case "reel_delete": {
+        const r = this.reel(o.id, me);
+        return r?.user === me ? this.dropReel(r) : undefined;
+      }
       case "call": return this.call(ws, me, o.to, !!o.video);
       case "accept": return this.accept(ws, me);
       case "hangup": {
@@ -219,6 +276,61 @@ export class Hub extends DurableObject {
         return this.update(call);
       }
       default: this.notice(ws, "Unbekannte Anfrage. Ist deine Version aktuell?");
+    }
+  }
+
+  // Reels: sichtbar für einen selbst und für Freunde
+
+  reel(id, me) {
+    const r = this.row("SELECT id, user, caption, time, ms FROM reels WHERE id = ?", Number(id) || 0);
+    return r && (r.user === me || this.friends(me, r.user)) ? r : undefined;
+  }
+
+  reelInfo(r, me) {
+    const n = this.row("SELECT (SELECT count(*) FROM likes WHERE reel = ?1) AS likes, (SELECT count(*) FROM comments WHERE reel = ?1) AS comments", r.id);
+    return { id: r.id, by: this.person(r.user), caption: r.caption, time: r.time, seconds: Math.round(r.ms / 1000), ...n, liked: !!this.row("SELECT 1 FROM likes WHERE reel = ? AND user = ?", r.id, me) };
+  }
+
+  feed(me) {
+    return this.rows(`SELECT id, user, caption, time, ms FROM reels WHERE user = ?1 OR user IN
+      (SELECT a.other FROM contacts a JOIN contacts b ON b.owner = a.other AND b.other = a.owner WHERE a.owner = ?1) ORDER BY id DESC LIMIT 50`, me).map(r => this.reelInfo(r, me));
+  }
+
+  comments(id) {
+    return { op: "comments", id, comments: this.rows("SELECT user, text, time FROM comments WHERE reel = ? ORDER BY id", id).map(c => ({ by: this.person(c.user), text: c.text, time: c.time })) };
+  }
+
+  /** Alle, die ein Reel sehen dürfen und gerade verbunden sind. */
+  viewers(author) {
+    return [...new Set([...this.info.values()].map(s => s.user))].filter(u => u && (u === author || this.friends(u, author)));
+  }
+
+  showReel(r, fresh = false) {
+    for (const u of this.viewers(r.user)) this.toUser(u, { op: "reel", fresh, reel: this.reelInfo(r, u) });
+  }
+
+  dropReel(r) {
+    this.sql.exec("DELETE FROM reels WHERE id = ?", r.id);
+    this.sql.exec("DELETE FROM likes WHERE reel = ?", r.id);
+    this.sql.exec("DELETE FROM comments WHERE reel = ?", r.id);
+    for (const u of this.viewers(r.user)) this.toUser(u, { op: "unreel", id: r.id });
+  }
+
+  post(ws, s, f) {
+    const now = Date.now(), at = f.length > 3 ? 3 + (f[1] << 8 | f[2]) : f.length, clip = f.subarray(at), ms = clipMs(clip);
+    const caption = new TextDecoder().decode(f.subarray(3, at)).trim();
+    if (!ms || caption.length > MAX_CAPTION) return this.notice(ws, "Das Reel konnte nicht gepostet werden");
+    const last = this.row("SELECT max(time) AS t FROM reels WHERE user = ?", s.user).t ?? 0;
+    if (now - last < 5000) return this.notice(ws, "Warte kurz, bevor du das nächste Reel postest");
+    const r = this.row("INSERT INTO reels(user, caption, time, ms, size, clip) VALUES(?, ?, ?, ?, ?, ?) RETURNING id, user, caption, time, ms", s.user, caption, now, ms, clip.length, clip);
+    this.showReel(r, true);
+    for (const old of this.rows("SELECT id, user FROM reels WHERE user = ? ORDER BY id DESC LIMIT -1 OFFSET ?", s.user, MAX_REELS)) this.dropReel(old);
+    // shortcut: ist der Gratis-Speicher voll, weichen die ältesten Reels; für mehr in R2 auslagern.
+    let used = this.row("SELECT sum(size) AS n FROM reels").n;
+    while (used > MAX_REEL_BYTES) {
+      const old = this.row("SELECT id, user, size FROM reels ORDER BY id LIMIT 1");
+      this.dropReel(old);
+      used -= old.size;
     }
   }
 
@@ -241,7 +353,7 @@ export class Hub extends DurableObject {
 
   add(ws, me, name) {
     const u = this.row("SELECT id FROM users WHERE name = ? COLLATE NOCASE ORDER BY seen DESC LIMIT 1", name);
-    if (!u) return this.notice(ws, `${name.slice(0, 16)} nutzt Blockphone noch nicht`);
+    if (!u) return this.notice(ws, `${name.slice(0, 16)} nutzt BallersPhone noch nicht`);
     if (u.id !== me) this.befriend(ws, me, u.id);
   }
 
