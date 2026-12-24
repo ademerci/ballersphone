@@ -1,0 +1,11 @@
+name: Blockphone
+version: '${version}'
+main: blockphone.plugin.BlockphonePlugin
+api-version: '26.2'
+description: Chat und Videoanrufe zwischen Spielern und Smartphones
+libraries:
+  - org.java-websocket:Java-WebSocket:1.6.0
+commands:
+  phone:
+    description: Zeigt den Code zum Koppeln eines Smartphones
+    usage: /phone

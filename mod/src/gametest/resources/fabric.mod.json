@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"blockphone-gametest","version":"1.0.0","entrypoints":{"fabric-client-gametest":["blockphone.mod.PhoneTest"]},"depends":{"blockphone":"*"}}

@@ -1,0 +1,524 @@
+package blockphone.mod;
+
+import blockphone.mod.Phone.*;
+
+import java.awt.*;
+import java.awt.geom.*;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.List;
+
+/** Zeichnet die Oberfläche mit Java2D in logischen Punkten und merkt sich die klickbaren Flächen. */
+final class PhoneUi {
+    static final int W = 270, H = 560, SCALE = 2, PX_W = W * SCALE, PX_H = H * SCALE, RADIUS = 38;
+    private static final int BEZEL = 7, L = 22, R = W - 22, TOP = 48, BOTTOM = H - 34;
+    private static final Color BG = new Color(0x12151c), CARD = new Color(0x1e232e), TEXT = new Color(0xf2f4f8),
+            DIM = new Color(0x98a0b0), GREEN = new Color(0x35c46a), RED = new Color(0xe8505b), BLUE = new Color(0x3f7cf4);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm"), DAY = DateTimeFormatter.ofPattern("dd.MM.");
+
+    private record Hit(double x, double y, double w, double h, Runnable action) {}
+
+    private static final BufferedImage IMG = new BufferedImage(PX_W, PX_H, BufferedImage.TYPE_INT_ARGB);
+    private static final List<Hit> HITS = new ArrayList<>();
+    private static final Map<Page, BufferedImage> RECENT = new LinkedHashMap<>();
+    private static Graphics2D g;
+
+    private PhoneUi() {}
+
+    static void click(double x, double y) {
+        for (int i = HITS.size() - 1; i >= 0; i--) {
+            Hit h = HITS.get(i);
+            if (x >= h.x && y >= h.y && x <= h.x + h.w && y <= h.y + h.h) {
+                h.action.run();
+                Phone.dirty = true;
+                return;
+            }
+        }
+    }
+
+    /** Verkleinertes Bild der verlassenen Seite für die Übersicht der letzten Apps. */
+    static void remember(Page p) {
+        if (p == Page.HOME || p == Page.RECENTS || p == Page.CALL) return;
+        BufferedImage small = new BufferedImage(PX_W / 3, PX_H / 3, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D s = small.createGraphics();
+        s.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        s.drawImage(IMG, 0, 0, small.getWidth(), small.getHeight(), null);
+        s.dispose();
+        RECENT.remove(p);
+        RECENT.put(p, small);
+        if (RECENT.size() > 4) RECENT.remove(RECENT.keySet().iterator().next());
+    }
+
+    static int[] paint() {
+        HITS.clear();
+        g = IMG.createGraphics();
+        g.setBackground(new Color(0, true));
+        g.clearRect(0, 0, PX_W, PX_H);
+        g.scale(SCALE, SCALE);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        round(0, 0, W, H, RADIUS, new Color(0x0a0b0e));
+        round(BEZEL, BEZEL, W - 2 * BEZEL, H - 2 * BEZEL, RADIUS - BEZEL, BG);
+        Shape glass = new RoundRectangle2D.Double(BEZEL, BEZEL, W - 2 * BEZEL, H - 2 * BEZEL, 2 * (RADIUS - BEZEL), 2 * (RADIUS - BEZEL));
+        g.setClip(glass);
+        switch (Phone.page) {
+            case HOME -> home();
+            case CALLS -> calls();
+            case CHATS -> chats();
+            case CHAT -> chat();
+            case LINK -> link();
+            case CALL -> call();
+            case RECENTS -> recents();
+        }
+        g.setClip(glass);
+        if (Phone.inCall() && Phone.page != Page.CALL) {
+            round(L, 34, R - L, 20, 10, GREEN);
+            center(Phone.name(Phone.peer) + " · Zurück zum Anruf", W / 2, 48, font(10, true), Color.WHITE);
+            hit(L, 32, R - L, 24, () -> Phone.go(Page.CALL));
+        }
+        text(TIME.format(LocalTime.now()), 32, 27, font(11, true), TEXT);
+        round(W / 2 - 32, 13, 64, 18, 9, Color.BLACK);
+        if (Phone.banner != null && Phone.open) banner();
+        // Strich unten: zur Startseite; Symbol rechts: letzte Apps.
+        round(W / 2 - 42, H - 18, 84, 4, 2, new Color(255, 255, 255, 170));
+        hit(W / 2 - 60, H - 30, 120, 26, () -> Phone.go(Page.HOME));
+        g.setColor(DIM);
+        g.setStroke(new BasicStroke(1.4f));
+        g.draw(new RoundRectangle2D.Double(R - 24, H - 24, 9, 9, 3, 3));
+        g.draw(new Line2D.Double(R - 12, H - 23, R - 12, H - 16));
+        hit(R - 34, H - 32, 34, 26, () -> Phone.go(Page.RECENTS));
+        g.dispose();
+        return ((DataBufferInt) IMG.getRaster().getDataBuffer()).getData().clone();
+    }
+
+    private static void home() {
+        g.setPaint(new GradientPaint(0, 0, new Color(0x2b4a6f), W, H, new Color(0x6d3f63)));
+        g.fillRect(0, 0, W, H);
+        center(TIME.format(LocalTime.now()), W / 2, 128, font(46, false), Color.WHITE);
+        center(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN).format(LocalDate.now()), W / 2, 152, font(12, false), Color.WHITE);
+        long unread = Phone.contacts.keySet().stream().filter(Phone::unread).count();
+        app(0, "Telefon", GREEN, 'p', 0, Page.CALLS);
+        app(1, "Nachrichten", BLUE, 'm', unread, Page.CHATS);
+        app(2, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
+    }
+
+    private static void app(int i, String label, Color c, char icon, long badge, Page p) {
+        int x = 35 + i * 74, y = H - 130;
+        round(x, y, 52, 52, 14, c);
+        icon(icon, x + 26, y + 26, 24, Color.WHITE);
+        center(label, x + 26, y + 67, font(10, false), Color.WHITE);
+        if (badge > 0) {
+            circle(x + 49, y + 3, 9, RED);
+            center("" + Math.min(badge, 99), x + 49, y + 7, font(10, true), Color.WHITE);
+        }
+        hit(x - 8, y - 6, 68, 80, () -> Phone.go(p));
+    }
+
+    private static void calls() {
+        title("Telefon", null);
+        List<Contact> people = others();
+        double y = list(people.size() * 46 + 40 + Phone.calls.size() * 42);
+        for (Contact c : people) {
+            avatar(c.id(), L + 16, y + 20, 16);
+            circle(L + 28, y + 32, 4.5, c.online() ? GREEN : new Color(0x5a6070));
+            text(fit(c.name(), 110, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
+            text(c.online() ? "online" : "offline", L + 42, y + 32, font(10, false), DIM);
+            button('p', R - 58, y + 20, 14, CARD, GREEN, () -> Phone.dial(c.id(), false));
+            button('v', R - 18, y + 20, 14, CARD, GREEN, () -> Phone.dial(c.id(), true));
+            y += 46;
+        }
+        text("Verlauf", L, y + 24, font(12, true), DIM);
+        y += 40;
+        for (CallLog c : Phone.calls.reversed()) {
+            boolean outgoing = c.from().equals(Phone.me), missed = !c.result().equals("done");
+            String who = outgoing ? c.to() : c.from();
+            text(fit(Phone.name(who), 130, font(13, true)), L, y + 12, font(13, true), missed && !outgoing ? RED : TEXT);
+            String what = (outgoing ? "Ausgehend" : missed ? "Verpasst" : "Eingehend") + (c.video() ? " · Video" : "");
+            text(missed ? what : what + " · " + clock(c.seconds()), L, y + 26, font(10, false), DIM);
+            right(when(c.time()), R, y + 14, font(10, false), DIM);
+            hit(L, y - 4, R - L, 38, () -> Phone.dial(who, c.video()));
+            y += 42;
+        }
+    }
+
+    private static void chats() {
+        title("Nachrichten", null);
+        Map<String, Msg> last = new HashMap<>();
+        for (Msg m : Phone.messages) last.put(m.from().equals(Phone.me) ? m.to() : m.from(), m);
+        List<Contact> people = others();
+        people.sort(Comparator.comparingLong(c -> last.containsKey(c.id()) ? -last.get(c.id()).time() : 0));
+        double y = list(people.size() * 52);
+        for (Contact c : people) {
+            Msg m = last.get(c.id());
+            boolean unread = Phone.unread(c.id());
+            avatar(c.id(), L + 18, y + 22, 18);
+            circle(L + 31, y + 36, 4.5, c.online() ? GREEN : new Color(0x5a6070));
+            text(fit(c.name(), 120, font(13, true)), L + 46, y + 19, font(13, true), TEXT);
+            text(fit(m == null ? "Schreib die erste Nachricht" : m.text(), 160, font(11, false)), L + 46, y + 34, font(11, unread), unread ? TEXT : DIM);
+            if (m != null) right(when(m.time()), R, y + 18, font(10, false), DIM);
+            if (unread) circle(R - 5, y + 30, 5, BLUE);
+            hit(L, y, R - L, 50, () -> Phone.chat(c.id()));
+            y += 52;
+        }
+    }
+
+    private static void chat() {
+        String id = Phone.chatPeer;
+        title(fit(Phone.name(id), 110, font(17, true)), Page.CHATS);
+        button('p', R - 50, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(id, false));
+        button('v', R - 15, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(id, true));
+        List<String> draft = wrap(Phone.draft, 170, font(12, false));
+        int lines = Math.max(1, Math.min(4, draft.size()));
+        double boxH = 14 + lines * 15, boxY = BOTTOM - boxH - 2, y = boxY - 10;
+        Shape old = g.getClip();
+        g.clipRect(0, TOP + 44, W, (int) boxY - TOP - 48);
+        List<Msg> own = Phone.messages.stream().filter(m -> m.from().equals(id) || m.to().equals(id)).toList();
+        double height = 0;
+        for (Msg m : own) height += bubbleHeight(m);
+        Phone.scroll = Math.min(Phone.scroll, Math.max(0, height - (y - TOP - 50)));
+        y += Phone.scroll;
+        for (Msg m : own.reversed()) {
+            double h = bubbleHeight(m);
+            y -= h;
+            if (y < boxY && y + h > TOP + 40) bubble(m, y, h - 16);
+        }
+        g.setClip(old);
+        round(L, boxY, R - L - 36, boxH, 14, CARD);
+        boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
+        if (Phone.draft.isEmpty()) {
+            text("Nachricht", L + 12, boxY + 18, font(12, false), DIM);
+        } else {
+            for (int i = 0; i < lines; i++)
+                text(draft.get(draft.size() - lines + i) + (i == lines - 1 && blink ? "|" : ""), L + 12, boxY + 18 + i * 15, font(12, false), TEXT);
+        }
+        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::sendDraft);
+    }
+
+    private static double bubbleHeight(Msg m) {
+        return wrap(m.text(), 150, font(12, false)).size() * 15 + 12 + 16;
+    }
+
+    private static void bubble(Msg m, double y, double h) {
+        boolean own = m.from().equals(Phone.me);
+        List<String> lines = wrap(m.text(), 150, font(12, false));
+        double w = 22;
+        for (String l : lines) w = Math.max(w, g.getFontMetrics(font(12, false)).stringWidth(l) + 22);
+        double x = own ? R - w : L;
+        round(x, y, w, h, 13, own ? BLUE : CARD);
+        for (int i = 0; i < lines.size(); i++) text(lines.get(i), x + 11, y + 17 + i * 15, font(12, false), TEXT);
+        if (own) right(when(m.time()), R - 4, y + h + 10, font(8, false), DIM);
+        else text(when(m.time()), L + 4, y + h + 10, font(8, false), DIM);
+    }
+
+    private static void link() {
+        title("Smartphone koppeln", null);
+        int y = TOP + 80;
+        for (String s : wrap("Öffne die Web-App auf deinem Smartphone und gib diesen Code ein. Er gilt fünf Minuten und nur einmal.", R - L, font(12, false))) {
+            text(s, L, y, font(12, false), DIM);
+            y += 17;
+        }
+        round(L, y + 14, R - L, 62, 16, CARD);
+        center(Phone.linkCode.isEmpty() ? "…" : Phone.linkCode.substring(0, 4) + " " + Phone.linkCode.substring(4), W / 2, y + 54, font(27, true), TEXT);
+        text("Gib den Code niemandem weiter.", L, y + 100, font(11, false), DIM);
+        pill("Neuer Code", y + 122, BLUE, () -> Phone.go(Page.LINK));
+        pill("Alle Smartphones trennen", y + 164, new Color(0x4a2a31), () -> Net.send("unlink"));
+    }
+
+    private static void pill(String label, double y, Color c, Runnable r) {
+        round(L, y, R - L, 34, 17, c);
+        center(label, W / 2, y + 21, font(12, true), Color.WHITE);
+        hit(L, y, R - L, 34, r);
+    }
+
+    private static void call() {
+        CallState s = Phone.call;
+        boolean outgoingVideo = Phone.video && s == CallState.OUTGOING;
+        BufferedImage back = s == CallState.ACTIVE ? Phone.remoteFrame : outgoingVideo ? PhoneCamera.preview : null;
+        g.setPaint(new GradientPaint(0, 0, new Color(0x24364d), 0, H, new Color(0x14161d)));
+        g.fillRect(0, 0, W, H);
+        if (back != null) {
+            cover(back, 0, 0, W, H, outgoingVideo && Phone.frontCamera);
+            g.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 130, new Color(0, true)));
+            g.fillRect(0, 0, W, 130);
+            g.setPaint(new GradientPaint(0, H - 190, new Color(0, true), 0, H, new Color(0, 0, 0, 190)));
+            g.fillRect(0, H - 190, W, 190);
+        } else {
+            avatar(Phone.peer, W / 2.0, 225, 48);
+            if (s == CallState.ACTIVE && Phone.video && !Phone.peerCamera)
+                center("Kamera ist aus", W / 2, 300, font(11, false), DIM);
+        }
+        center(fit(Phone.name(Phone.peer), 200, font(21, true)), W / 2, 82, font(21, true), Color.WHITE);
+        long seconds = (System.currentTimeMillis() - Phone.since) / 1000;
+        center(switch (s) {
+            case OUTGOING -> "Klingelt …";
+            case RINGING -> Phone.video ? "Eingehender Videoanruf" : "Eingehender Anruf";
+            case ACTIVE -> clock(seconds) + (Phone.peerMuted ? " · stummgeschaltet" : "");
+            case ENDED -> switch (Phone.endReason) {
+                case "busy" -> "Besetzt";
+                case "offline" -> "Nicht erreichbar";
+                case "declined" -> "Anruf abgelehnt";
+                case "missed" -> "Keine Antwort";
+                case "elsewhere" -> "Auf anderem Gerät angenommen";
+                case "lost" -> "Verbindung getrennt";
+                default -> "Anruf beendet";
+            };
+            case NONE -> "";
+        }, W / 2, 101, font(12, false), new Color(0xd5dae4));
+
+        if (s == CallState.RINGING) {
+            button('p', W / 2.0 + 58, H - 105, 29, GREEN, Color.WHITE, Phone::accept);
+            button('e', W / 2.0 - 58, H - 105, 29, RED, Color.WHITE, Phone::hangup);
+            center("Annehmen [" + BlockphoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(10, false), TEXT);
+            center("Ablehnen [" + BlockphoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(10, false), TEXT);
+        } else if (s == CallState.ACTIVE || s == CallState.OUTGOING) {
+            if (s == CallState.ACTIVE && Phone.video && Phone.camera && PhoneCamera.preview != null) {
+                Shape old = g.getClip();
+                g.clip(new RoundRectangle2D.Double(R - 68, 116, 68, 110, 20, 20));
+                cover(PhoneCamera.preview, R - 68, 116, 68, 110, Phone.frontCamera);
+                g.setClip(old);
+            }
+            control(0, 0, Phone.muted ? 'M' : 'a', "Mikro", !Phone.muted, () -> {
+                Phone.muted = !Phone.muted;
+                Media.microphone();
+                Phone.sendState();
+            });
+            control(1, 0, 'k', "Lautsprecher", Phone.speaker, () -> Phone.speaker = !Phone.speaker);
+            control(2, 0, 'v', "Kamera", Phone.video && Phone.camera, () -> {
+                if (!Phone.video) return;
+                Phone.camera = !Phone.camera;
+                Phone.sendState();
+            });
+            control(0, 1, 'f', "Drehen", false, () -> Phone.frontCamera = !Phone.frontCamera);
+            control(1, 1, 'm', "Nachricht", false, () -> Phone.chat(Phone.peer));
+            button('e', cx(2), H - 85, 21, RED, Color.WHITE, Phone::hangup);
+            center("Auflegen", cx(2), H - 53, font(9, false), TEXT);
+        }
+    }
+
+    private static int cx(int col) {
+        return W / 2 + (col - 1) * 72;
+    }
+
+    private static void control(int col, int row, char icon, String label, boolean on, Runnable r) {
+        int x = cx(col), y = H - 155 + row * 70;
+        button(icon, x, y, 21, on ? new Color(255, 255, 255, 230) : new Color(70, 78, 94, 210), on ? BG : Color.WHITE, r);
+        center(label, x, y + 32, font(9, false), TEXT);
+    }
+
+    private static void recents() {
+        g.setPaint(new GradientPaint(0, 0, new Color(0x1d2836), W, H, new Color(0x33243a)));
+        g.fillRect(0, 0, W, H);
+        center("Letzte Apps", W / 2, 72, font(15, true), TEXT);
+        if (RECENT.isEmpty()) center("Noch nichts geöffnet", W / 2, H / 2, font(12, false), DIM);
+        List<Page> pages = new ArrayList<>(RECENT.keySet()).reversed();
+        for (int i = 0; i < pages.size(); i++) {
+            Page p = pages.get(i);
+            int w = 94, h = w * H / W, x = i % 2 == 0 ? 30 : 146, y = 92 + i / 2 * (h + 14);
+            g.drawImage(RECENT.get(p), x, y, w, h, null);
+            hit(x, y, w, h, () -> Phone.go(p));
+        }
+    }
+
+    private static void banner() {
+        round(14, 36, W - 28, 50, 16, new Color(0xf02a303d, true));
+        text(fit(Phone.banner.title(), 200, font(12, true)), 28, 56, font(12, true), TEXT);
+        text(fit(Phone.banner.text(), 210, font(11, false)), 28, 73, font(11, false), new Color(0xc9cfdb));
+        String peer = Phone.banner.peer();
+        hit(14, 36, W - 28, 50, () -> {
+            Phone.banner = null;
+            if (!peer.isEmpty()) Phone.chat(peer);
+        });
+    }
+
+    // Bausteine
+
+    private static List<Contact> others() {
+        List<Contact> l = new ArrayList<>(Phone.contacts.values());
+        l.removeIf(c -> c.id().equals(Phone.me));
+        l.sort(Comparator.comparing((Contact c) -> !c.online()).thenComparing(c -> c.name().toLowerCase(Locale.ROOT)));
+        return l;
+    }
+
+    private static void title(String s, Page back) {
+        int x = L;
+        if (back != null) {
+            g.setColor(BLUE);
+            g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Line2D.Double(L + 8, TOP + 15, L + 1, TOP + 22));
+            g.draw(new Line2D.Double(L + 1, TOP + 22, L + 8, TOP + 29));
+            hit(L - 10, TOP + 6, 32, 34, () -> Phone.go(back));
+            x += 20;
+        }
+        text(s, x, TOP + 28, font(17, true), TEXT);
+    }
+
+    /** Begrenzt das Scrollen, setzt den Ausschnitt und liefert die Startposition. */
+    private static double list(double content) {
+        int from = TOP + 44;
+        Phone.scroll = Math.min(Phone.scroll, Math.max(0, content - (BOTTOM - from)));
+        g.clipRect(0, from, W, BOTTOM - from);
+        return from - Phone.scroll;
+    }
+
+    private static void hit(double x, double y, double w, double h, Runnable r) {
+        Rectangle clip = g.getClipBounds();
+        double top = Math.max(y, clip.y), bottom = Math.min(y + h, clip.y + clip.height);
+        if (bottom > top) HITS.add(new Hit(x, top, w, bottom - top, r));
+    }
+
+    private static void button(char icon, double x, double y, double r, Color back, Color fore, Runnable action) {
+        circle(x, y, r, back);
+        icon(icon, x, y, r * 0.95, fore);
+        hit(x - r - 3, y - r - 3, 2 * r + 6, 2 * r + 6, action);
+    }
+
+    private static void avatar(String id, double x, double y, double r) {
+        BufferedImage face = Faces.get(id);
+        if (face != null) {
+            Object old = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            Shape clip = g.getClip();
+            g.clip(new RoundRectangle2D.Double(x - r, y - r, 2 * r, 2 * r, r * 0.6, r * 0.6));
+            g.drawImage(face, (int) (x - r), (int) (y - r), (int) (2 * r), (int) (2 * r), null);
+            g.setClip(clip);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, old);
+            return;
+        }
+        round(x - r, y - r, 2 * r, 2 * r, r * 0.3, Color.getHSBColor((id.hashCode() & 0xff) / 255f, 0.45f, 0.62f));
+        String n = Phone.name(id);
+        center(n.substring(0, 1).toUpperCase(Locale.ROOT), x, y + r * 0.36, font((int) r, true), Color.WHITE);
+    }
+
+    /** Füllt die Fläche mit dem Bild und schneidet den Überstand ab. */
+    private static void cover(BufferedImage img, double x, double y, double w, double h, boolean mirror) {
+        double s = Math.max(w / img.getWidth(), h / img.getHeight()), iw = img.getWidth() * s, ih = img.getHeight() * s;
+        AffineTransform t = AffineTransform.getTranslateInstance(x + (w - iw) / 2 + (mirror ? iw : 0), y + (h - ih) / 2);
+        t.scale(mirror ? -s : s, s);
+        g.drawImage(img, t, null);
+    }
+
+    private static void icon(char c, double x, double y, double size, Color color) {
+        AffineTransform old = g.getTransform();
+        g.translate(x, y);
+        g.scale(size / 24, size / 24);
+        g.setColor(color);
+        g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        switch (c) {
+            case 'p', 'e' -> {
+                g.rotate(c == 'p' ? Math.toRadians(-135) : 0);
+                g.setStroke(new BasicStroke(5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+                g.draw(new Arc2D.Double(-10, -4, 20, 16, 20, 140, Arc2D.OPEN));
+                g.fill(new RoundRectangle2D.Double(-12, -1, 7, 7, 3, 3));
+                g.fill(new RoundRectangle2D.Double(5, -1, 7, 7, 3, 3));
+            }
+            case 'v' -> {
+                g.fill(new RoundRectangle2D.Double(-11, -7, 15, 14, 5, 5));
+                g.fill(poly(6, -2, 12, -6, 12, 6, 6, 2));
+            }
+            case 'm' -> {
+                g.fill(new RoundRectangle2D.Double(-11, -10, 22, 16, 9, 9));
+                g.fill(poly(-7, 4, -7, 11, 1, 4));
+            }
+            case 'l' -> {
+                g.draw(new RoundRectangle2D.Double(-6, -11, 12, 22, 5, 5));
+                g.draw(new Line2D.Double(-1, 7, 1, 7));
+            }
+            case 's' -> g.fill(poly(-9, -9, 11, 0, -9, 9, -5, 0));
+            case 'f' -> {
+                g.draw(new Arc2D.Double(-8, -8, 16, 16, 30, 130, Arc2D.OPEN));
+                g.draw(new Arc2D.Double(-8, -8, 16, 16, 210, 130, Arc2D.OPEN));
+                g.fill(poly(3, -4, 11, -4, 9, -11));
+                g.fill(poly(-3, 4, -11, 4, -9, 11));
+            }
+            case 'k' -> {
+                g.fill(poly(-10, -4, -5, -4, 1, -9, 1, 9, -5, 4, -10, 4));
+                g.draw(new Arc2D.Double(-3, -5, 10, 10, -50, 100, Arc2D.OPEN));
+                g.draw(new Arc2D.Double(-6, -9, 18, 18, -50, 100, Arc2D.OPEN));
+            }
+            case 'a', 'M' -> {
+                g.fill(new RoundRectangle2D.Double(-4, -11, 8, 14, 8, 8));
+                g.draw(new Arc2D.Double(-8, -9, 16, 16, 180, 180, Arc2D.OPEN));
+                g.draw(new Line2D.Double(0, 7, 0, 11));
+                if (c == 'M') g.draw(new Line2D.Double(-10, -10, 10, 10));
+            }
+            default -> throw new IllegalArgumentException("Symbol " + c);
+        }
+        g.setTransform(old);
+    }
+
+    private static Shape poly(double... p) {
+        Path2D s = new Path2D.Double();
+        s.moveTo(p[0], p[1]);
+        for (int i = 2; i < p.length; i += 2) s.lineTo(p[i], p[i + 1]);
+        s.closePath();
+        return s;
+    }
+
+    private static void round(double x, double y, double w, double h, double r, Color c) {
+        g.setColor(c);
+        g.fill(new RoundRectangle2D.Double(x, y, w, h, 2 * r, 2 * r));
+    }
+
+    private static void circle(double x, double y, double r, Color c) {
+        g.setColor(c);
+        g.fill(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
+    }
+
+    private static final Map<Integer, Font> FONTS = new HashMap<>();
+
+    private static Font font(int size, boolean bold) {
+        return FONTS.computeIfAbsent(bold ? -size : size, k -> new Font(Font.SANS_SERIF, bold ? Font.BOLD : Font.PLAIN, size));
+    }
+
+    private static void text(String s, double x, double y, Font f, Color c) {
+        g.setFont(f);
+        g.setColor(c);
+        g.drawString(s, (float) x, (float) y);
+    }
+
+    private static void center(String s, double x, double y, Font f, Color c) {
+        text(s, x - g.getFontMetrics(f).stringWidth(s) / 2.0, y, f, c);
+    }
+
+    private static void right(String s, double x, double y, Font f, Color c) {
+        text(s, x - g.getFontMetrics(f).stringWidth(s), y, f, c);
+    }
+
+    private static String fit(String s, int width, Font f) {
+        FontMetrics m = g.getFontMetrics(f);
+        if (m.stringWidth(s) <= width) return s;
+        int n = s.length();
+        while (n > 0 && m.stringWidth(s.substring(0, n) + "…") > width) n--;
+        return s.substring(0, n) + "…";
+    }
+
+    private static List<String> wrap(String s, int width, Font f) {
+        FontMetrics m = g.getFontMetrics(f);
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        while (start < s.length()) {
+            int end = start + 1, space = -1;
+            while (end <= s.length() && m.stringWidth(s.substring(start, end)) <= width) {
+                if (s.charAt(end - 1) == ' ') space = end;
+                end++;
+            }
+            end = end > s.length() ? s.length() : space > 0 ? space : Math.max(start + 1, end - 1);
+            out.add(s.substring(start, end));
+            start = end;
+        }
+        return out;
+    }
+
+    private static String clock(long s) {
+        return s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format("%d:%02d", s / 60, s % 60);
+    }
+
+    private static String when(long ms) {
+        ZonedDateTime t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault());
+        return (t.toLocalDate().equals(LocalDate.now()) ? TIME : DAY).format(t);
+    }
+}

@@ -1,0 +1,28 @@
+plugins { id 'java' }
+base { archivesName = 'blockphone-paper' }
+sourceSets.main.java.srcDir '../common'
+repositories {
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+    mavenCentral()
+}
+dependencies {
+    compileOnly 'io.papermc.paper:paper-api:26.2.build.135-stable'
+    compileOnly 'org.java-websocket:Java-WebSocket:1.6.0'
+    testImplementation 'io.papermc.paper:paper-api:26.2.build.135-stable'
+    testImplementation 'org.java-websocket:Java-WebSocket:1.6.0'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+compileJava.options.encoding = 'UTF-8'
+compileTestJava.options.encoding = 'UTF-8'
+test { useJUnitPlatform() }
+// Relay ohne Minecraft, zum Ausprobieren der Web-App.
+tasks.register('demo', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'blockphone.plugin.Demo'
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') { expand version: project.version }
+}
