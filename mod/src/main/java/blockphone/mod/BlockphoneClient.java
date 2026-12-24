@@ -3,7 +3,6 @@ package blockphone.mod;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.*;
 import net.minecraft.client.gui.Font;
@@ -26,14 +25,19 @@ public final class BlockphoneClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Net.init();
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(Phone::reset));
         ClientTickEvents.END_CLIENT_TICK.register(BlockphoneClient::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("blockphone", "banner"), (g, delta) -> banner(g));
     }
 
+    private static boolean seenWorld;
+
     private static void tick(Minecraft mc) {
-        if (mc.player == null) return;
+        // Verbindet erst beim ersten Betreten einer Welt und bleibt danach auch beim Serverwechsel verbunden.
+        seenWorld |= mc.player != null;
+        if (!seenWorld) return;
+        Net.tick();
         Phone.tick();
+        if (mc.player == null) return;
         while (OPEN.consumeClick()) open(mc);
         while (ACCEPT.consumeClick()) Phone.accept();
         while (DECLINE.consumeClick()) Phone.hangup();
@@ -41,7 +45,7 @@ public final class BlockphoneClient implements ClientModInitializer {
 
     private static void open(Minecraft mc) {
         if (!Phone.joined()) {
-            mc.player.sendOverlayMessage(Component.literal("Auf diesem Server ist Blockphone nicht installiert"));
+            mc.player.sendOverlayMessage(Component.literal(Net.problem));
             return;
         }
         mc.options.setCameraType(CameraType.FIRST_PERSON);
@@ -59,7 +63,7 @@ public final class BlockphoneClient implements ClientModInitializer {
         if (Phone.open) return;
         String title, text;
         if (Phone.call == Phone.CallState.RINGING) {
-            title = Phone.name(Phone.peer) + (Phone.video ? " · Videoanruf" : " · Anruf");
+            title = Phone.callTitle() + (Phone.video ? " · Videoanruf" : " · Anruf");
             text = "[" + ACCEPT.getTranslatedKeyMessage().getString() + "] Annehmen   ["
                     + DECLINE.getTranslatedKeyMessage().getString() + "] Ablehnen";
         } else if (Phone.banner != null) {

@@ -1,9 +1,0 @@
-web:
-  enabled: true
-  # Nur lokal erreichbar. Nach außen gehört ein Tunnel oder Proxy mit HTTPS davor.
-  bind: 127.0.0.1
-  port: 8790
-  # Adresse der Web-App
-  page: "https://ademerci.github.io/blockphone/"
-  # Öffentliche Adresse dieses Servers, z. B. wss://phone.example.org
-  address: ""

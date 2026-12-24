@@ -1,6 +1,5 @@
 package blockphone.mod;
 
-import blockphone.common.Proto;
 import net.minecraft.client.Minecraft;
 import org.slf4j.LoggerFactory;
 
@@ -12,22 +11,24 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.*;
 
 /** Mikrofon, Lautsprecher und JPEG-Bilder. Das Mikrofon ist nur im Gespräch und ohne Stummschaltung offen. */
 final class Media {
     private static final AudioFormat FORMAT = new AudioFormat(Proto.SAMPLE_RATE, 16, 1, true, false);
-    private static final int CHUNK = Proto.SAMPLE_RATE / 25;
-    private static final int MAX_DELAY_BYTES = Proto.SAMPLE_RATE * 2 / 2;
+    private static final int CHUNK = Proto.SAMPLE_RATE * 80 / 1000, STEP = CHUNK / 4;
     // Je ein Thread; ist er beschäftigt, fällt das Bild weg, statt sich aufzustauen.
-    private static final ExecutorService ENCODER = worker("encode"), DECODER = worker("decode");
+    private static final ExecutorService ENCODER = worker("encode", 1), DECODER = worker("decode", Proto.MAX_MEMBERS);
     private static volatile Thread mic;
-    private static SourceDataLine out;
+    private static volatile Thread mixer;
+    private static final Map<Integer, Voice> VOICES = new HashMap<>();
 
     private Media() {}
 
-    private static ExecutorService worker(String name) {
-        return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), r -> {
+    private static ExecutorService worker(String name, int queue) {
+        return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue), r -> {
             Thread t = new Thread(r, "blockphone-" + name);
             t.setDaemon(true);
             return t;
@@ -36,14 +37,10 @@ final class Media {
 
     static void start() {
         stop();
-        try {
-            out = AudioSystem.getSourceDataLine(FORMAT);
-            out.open(FORMAT, MAX_DELAY_BYTES);
-            out.start();
-        } catch (LineUnavailableException | IllegalArgumentException e) {
-            out = null;
-            LoggerFactory.getLogger("blockphone").warn("Keine Tonausgabe", e);
-        }
+        Thread t = new Thread(Media::mix, "blockphone-speaker");
+        t.setDaemon(true);
+        mixer = t;
+        t.start();
         microphone();
     }
 
@@ -58,17 +55,16 @@ final class Media {
     }
 
     static void stop() {
-        mic = null;
-        if (out != null) {
-            out.close();
-            out = null;
+        mic = mixer = null;
+        synchronized (VOICES) {
+            VOICES.clear();
         }
     }
 
     private static void record() {
         Minecraft mc = Minecraft.getInstance();
         try (TargetDataLine line = AudioSystem.getTargetDataLine(FORMAT)) {
-            line.open(FORMAT, CHUNK * 8);
+            line.open(FORMAT, CHUNK * 4);
             line.start();
             byte[] pcm = new byte[CHUNK * 2];
             while (mic == Thread.currentThread()) {
@@ -89,22 +85,61 @@ final class Media {
         }
     }
 
-    static void play(byte[] frame, boolean loud) {
-        if (out == null) return;
-        byte[] pcm = new byte[(frame.length - 1) * 2];
-        for (int i = 1; i < frame.length; i++) {
-            int s = Proto.fromMulaw(frame[i]);
-            if (!loud) s /= 4;
-            pcm[2 * i - 2] = (byte) s;
-            pcm[2 * i - 1] = (byte) (s >> 8);
+    /** Puffer einer Stimme. Beginnt erst mit etwas Vorrat, das überbrückt schwankende Laufzeiten. */
+    private static final class Voice {
+        final short[] ring = new short[Proto.SAMPLE_RATE];
+        long read, write;
+        boolean playing;
+
+        boolean ready() {
+            long stock = write - read;
+            if (stock > CHUNK * 5) read = write - CHUNK * 2; // aufholen statt immer später spielen
+            playing = playing ? stock >= STEP : stock >= CHUNK * 3 / 2;
+            return playing;
         }
-        // Nie blockieren: läuft der Puffer voll, wird Ton verworfen statt immer später gespielt.
-        if (out.available() >= pcm.length) out.write(pcm, 0, pcm.length);
     }
 
-    static void encodeAndSend(BufferedImage img) {
+    static void play(byte[] f) {
+        synchronized (VOICES) {
+            Voice v = VOICES.computeIfAbsent((int) f[1], k -> new Voice());
+            for (int i = 2; i < f.length; i++) v.ring[(int) (v.write++ % v.ring.length)] = Proto.fromMulaw(f[i]);
+        }
+    }
+
+    private static void mix() {
+        try (SourceDataLine line = AudioSystem.getSourceDataLine(FORMAT)) {
+            line.open(FORMAT, CHUNK * 2 * 3 / 2);
+            line.start();
+            byte[] pcm = new byte[STEP * 2];
+            while (mixer == Thread.currentThread()) {
+                int[] sum = new int[STEP];
+                synchronized (VOICES) {
+                    for (Voice v : VOICES.values())
+                        if (v.ready()) for (int i = 0; i < STEP; i++) sum[i] += v.ring[(int) (v.read++ % v.ring.length)];
+                }
+                for (int i = 0; i < STEP; i++) {
+                    int s = Math.clamp(Phone.speaker ? sum[i] : sum[i] / 4, Short.MIN_VALUE, Short.MAX_VALUE);
+                    pcm[2 * i] = (byte) s;
+                    pcm[2 * i + 1] = (byte) (s >> 8);
+                }
+                line.write(pcm, 0, pcm.length); // wartet, bis Platz ist, und gibt so den Takt vor
+            }
+        } catch (LineUnavailableException | IllegalArgumentException e) {
+            LoggerFactory.getLogger("blockphone").warn("Keine Tonausgabe", e);
+        }
+    }
+
+    static void encodeAndSend(BufferedImage full, boolean small) {
         ENCODER.execute(() -> {
             try {
+                BufferedImage img = full;
+                if (small) {
+                    img = new BufferedImage(full.getWidth() * 2 / 3, full.getHeight() * 2 / 3, BufferedImage.TYPE_INT_RGB);
+                    var g = img.createGraphics();
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(full, 0, 0, img.getWidth(), img.getHeight(), null);
+                    g.dispose();
+                }
                 byte[] jpg = jpeg(img);
                 Minecraft.getInstance().execute(() -> {
                     if (jpg != null && Phone.sendsVideo() && Phone.call == Phone.CallState.ACTIVE) Net.send(Proto.VIDEO, jpg);
@@ -136,10 +171,10 @@ final class Media {
     static void decode(byte[] frame) {
         DECODER.execute(() -> {
             try {
-                BufferedImage img = readJpeg(frame, 1);
+                BufferedImage img = readJpeg(frame, 2);
                 Minecraft.getInstance().execute(() -> {
-                    if (img == null || Phone.call != Phone.CallState.ACTIVE || !Phone.peerCamera) return;
-                    Phone.remoteFrame = img;
+                    if (img == null || Phone.members.stream().noneMatch(m -> m.slot() == frame[1] && m.camera())) return;
+                    Phone.frames.put((int) frame[1], img);
                     Phone.dirty = true;
                 });
             } catch (IOException | RuntimeException e) {

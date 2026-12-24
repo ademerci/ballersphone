@@ -1,11 +1,14 @@
-const JSON_ = 0, AUDIO = 1, VIDEO = 2, MAX_VIDEO = 30000, W = 240, H = 480, FPS = 12;
+// Adresse des Relays, siehe relay/.
+const RELAY = "wss://blockphone.blockphone-relay.workers.dev";
+const JSON_ = 0, AUDIO = 1, VIDEO = 2, MAX_VIDEO = 30000, FPS = 10, MAX_MEMBERS = 8;
 const $ = id => document.getElementById(id);
 const store = { get: k => localStorage.getItem("blockphone." + k), set: (k, v) => localStorage.setItem("blockphone." + k, v) };
 
 let ws, me, retry = 0, wanted = false;
 let contacts = new Map(), messages = [], calls = [], read = {};
-let view = "pair", tab = "chats", peer = "";
-let call = null; // {state, peer, video, since, muted, speaker, camera, front, peerCamera, peerMuted, reason}
+let view = "pair", peer = "";
+let call = null; // {state, members, video, since, muted, speaker, camera, front, title, reason}
+let picking = null; // ausgewählte Freunde für einen Gruppenanruf
 
 // Verbindung
 
@@ -22,16 +25,16 @@ function connect(login) {
   s.binaryType = "arraybuffer";
   s.onopen = () => sendJson(login ?? { token: store.get("token") });
   s.onmessage = ({ data }) => {
-    if (s !== ws) return;
+    if (s !== ws || typeof data === "string") return;
     const f = new Uint8Array(data);
     if (f[0] === JSON_) handle(JSON.parse(new TextDecoder().decode(f.subarray(1))));
     else if (call?.state !== "active") return;
     else if (f[0] === AUDIO) audio?.speaker.port.postMessage(f.slice(1));
-    else if (f[0] === VIDEO) drawRemote(f.slice(1));
+    else if (f[0] === VIDEO) drawRemote(f[1], f.slice(2));
   };
   s.onclose = e => {
     if (s !== ws) return;
-    if (call) endCall("lost");
+    if (call && call.state !== "ended") endCall("lost");
     if (e.code === 4001) {
       localStorage.removeItem("blockphone.token");
       wanted = false;
@@ -39,7 +42,7 @@ function connect(login) {
       toast("Der Code ist falsch oder abgelaufen. Hol dir im Spiel einen neuen.");
     } else if (!wanted) return;
     else if (!store.get("token")) {
-      toast("Keine Verbindung zum Server. Prüfe die Adresse.");
+      toast("Das Relay ist nicht erreichbar.");
       wanted = false;
     } else {
       toast("Keine Verbindung, neuer Versuch …");
@@ -55,6 +58,8 @@ function sendFrame(type, body) {
   f.set(body, 1);
   ws.send(f);
 }
+// Hält die Leitung offen. Das Relay antwortet, ohne dafür aufzuwachen.
+setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 30000);
 const sendJson = o => sendFrame(JSON_, new TextEncoder().encode(JSON.stringify(o)));
 
 function handle(o) {
@@ -63,28 +68,33 @@ function handle(o) {
     case "welcome":
       retry = 0;
       $("toast").hidden = true;
-      ({ me, messages, calls, read } = o);
+      ({ messages, calls, read } = o);
+      me = o.me.id;
       contacts = new Map(o.contacts.map(c => [c.id, c]));
-      if (view === "pair") show("lists");
+      if (view === "pair") show("home");
       break;
-    case "contact": contacts.set(o.contact.id, o.contact); break;
+    case "contact": {
+      const c = o.contact, was = contacts.get(c.id)?.status;
+      contacts.set(c.id, c);
+      if (c.status === "incoming" && was !== "incoming") toast("möchte dein Freund sein", () => show("friends"), c.name);
+      if (c.status === "friend" && was === "outgoing") toast("ist jetzt dein Freund", () => openChat(c.id), c.name);
+      break;
+    }
+    case "uncontact":
+      contacts.delete(o.id);
+      picking?.delete(o.id);
+      if (view === "chat" && peer === o.id) show("chats");
+      break;
     case "msg":
       messages.push(o.msg);
       if (o.msg.from === me) break;
       if (view === "chat" && peer === o.msg.from && !document.hidden) markRead();
-      else { toast(`${name(o.msg.from)}: ${o.msg.text}`, () => openChat(o.msg.from)); beep(1200, 0.12); }
+      else { toast(o.msg.text, () => openChat(o.msg.from), name(o.msg.from)); beep(1200, 0.12); }
       break;
     case "read": read[o.peer] = o.time; break;
     case "log": calls.push(o.call); break;
-    case "calling": startCall("outgoing", o); break;
-    case "ring": startCall("ringing", o); break;
-    case "connected":
-      startCall("active", o);
-      sendState();
-      if (!audio?.mic && !call.muted) { call.muted = true; sendState(); toast("Kein Zugriff auf das Mikrofon. Erlaube es in den Browser-Einstellungen."); }
-      break;
-    case "state": Object.assign(call ?? {}, { peerCamera: o.camera, peerMuted: o.muted }); break;
-    case "ended": endCall(o.reason, o.peer); break;
+    case "call": updateCall(o); break;
+    case "ended": endCall(o.reason, o.names.join(", ")); break;
     case "notice": toast(o.text); break;
   }
   render();
@@ -92,17 +102,25 @@ function handle(o) {
 
 // Anruf
 
-function startCall(state, o) {
-  if (!call || call.state === "ended") {
+/** Das Relay schickt nach jeder Änderung den ganzen Anruf. */
+function updateCall(o) {
+  const fresh = !call || call.state === "ended", old = fresh ? "" : call.state;
+  if (fresh) {
     call = { muted: false, speaker: true, camera: o.video, front: true };
     if (audio?.gain) audio.gain.gain.value = 1;
+    picking = null;
+    document.querySelectorAll(".tile").forEach(t => t.remove());
   }
-  Object.assign(call, { state, peer: o.peer, video: o.video, since: Date.now(), peerCamera: o.video, peerMuted: false });
-  $("remote").hidden = true;
-  show("call");
-  if (state === "ringing") navigator.vibrate?.([400, 300, 400, 300, 400]);
-  if (state === "outgoing") openMedia();
-  if (state === "active") navigator.wakeLock?.request("screen").then(l => lock = l, () => {});
+  Object.assign(call, { state: o.state, video: o.video, members: o.members });
+  if (fresh) show("call");
+  if (o.state === old) return;
+  call.since = Date.now() - o.seconds * 1000;
+  if (o.state === "ringing") navigator.vibrate?.([400, 300, 400, 300, 400]);
+  if (o.state === "outgoing") openMedia();
+  if (o.state === "active") {
+    sendState();
+    navigator.wakeLock?.request("screen").then(l => lock = l, () => {});
+  }
 }
 
 let lock, audio, stream, busy = false;
@@ -126,11 +144,12 @@ async function openMedia() {
   try {
     await unlockAudio();
     if (!audio.mic) await openMic(mine);
-    if (mine.video && mine.camera) await openCamera();
+    if (mine.camera) await openCamera();
   } catch (e) {
     console.warn(e);
   }
   if (call !== mine || mine.state === "ended") closeMedia();
+  else sendState();
   render();
 }
 
@@ -181,22 +200,23 @@ function closeMedia() {
   lock = null;
 }
 
-function endCall(reason, who) {
+function endCall(reason, names) {
   navigator.vibrate?.(0);
   closeMedia();
-  call ??= { peer: who };
+  call ??= { members: [] };
   const ended = call;
-  Object.assign(ended, { state: "ended", reason });
+  Object.assign(ended, { state: "ended", reason, title: names || title(), members: [] });
   if (reason !== "elsewhere") beep(400, 0.3);
   show("call");
-  setTimeout(() => { if (call === ended) { call = null; if (view === "call") show("lists"); render(); } }, 2500);
+  setTimeout(() => { if (call === ended) { call = null; if (view === "call") show("home"); render(); } }, 2500);
 }
 
 function sendState() {
-  if (call?.state === "active") sendJson({ op: "state", camera: call.video && call.camera, muted: call.muted });
+  if (call?.state === "active") sendJson({ op: "state", camera: call.camera, muted: call.muted });
 }
 
-const shot = Object.assign(document.createElement("canvas"), { width: W, height: H });
+const shot = document.createElement("canvas");
+let turn = 0;
 
 function cover(ctx, src, sw, sh, w, h) {
   const s = Math.max(w / sw, h / sh);
@@ -207,8 +227,13 @@ setInterval(async () => {
   const v = $("local");
   // Ist die Leitung zu langsam, lieber Bilder auslassen als Verzögerung aufbauen.
   if (busy || call?.state !== "active" || !stream || !v.videoWidth || ws.bufferedAmount > 40000) return;
+  const group = call.members.length > 1;
+  // In Gruppen seltener und kleiner, weil jeder alle anderen Bilder empfangen muss.
+  if (group && ++turn % 2) return;
   busy = true;
-  cover(shot.getContext("2d"), v, v.videoWidth, v.videoHeight, W, H);
+  shot.width = group ? 160 : 240;
+  shot.height = shot.width * 2;
+  cover(shot.getContext("2d"), v, v.videoWidth, v.videoHeight, shot.width, shot.height);
   for (const q of [0.6, 0.35, 0.15]) {
     const blob = await new Promise(r => shot.toBlob(r, "image/jpeg", q));
     if (blob && blob.size <= MAX_VIDEO) { sendFrame(VIDEO, new Uint8Array(await blob.arrayBuffer())); break; }
@@ -216,20 +241,20 @@ setInterval(async () => {
   busy = false;
 }, 1000 / FPS);
 
-let decoding = false;
-async function drawRemote(jpg) {
-  if (decoding) return;
-  decoding = true;
+const decoding = new Set();
+async function drawRemote(slot, jpg) {
+  if (decoding.has(slot)) return;
+  decoding.add(slot);
   try {
     const img = await createImageBitmap(new Blob([jpg], { type: "image/jpeg" }));
-    const c = $("remote");
-    if (call?.state === "active" && call.peerCamera && img.width <= 1024 && img.height <= 1024) {
+    const m = call?.state === "active" && call.members.find(m => m.slot === slot && m.camera), c = m && tile(m).querySelector("canvas");
+    if (c && img.width <= 1024 && img.height <= 1024) {
       if (c.width !== img.width || c.height !== img.height) { c.width = img.width; c.height = img.height; }
       c.getContext("2d").drawImage(img, 0, 0);
       if (c.hidden) { c.hidden = false; render(); }
     }
     img.close();
-  } catch { /* kaputtes Bild überspringen */ } finally { decoding = false; }
+  } catch { /* kaputtes Bild überspringen */ } finally { decoding.delete(slot); }
 }
 
 function beep(freq, seconds) {
@@ -251,7 +276,9 @@ setInterval(() => call && renderCall(), 1000);
 
 // Oberfläche
 
-const name = id => contacts.get(id)?.name ?? "Unbekannt";
+const person = id => contacts.get(id) ?? call?.members.find(m => m.id === id);
+const name = id => person(id)?.name ?? "Unbekannt";
+const title = () => call.title ?? call.members.map(m => m.name).join(", ");
 const other = x => x.from === me ? x.to : x.from;
 const isUnread = id => id !== me && messages.some(m => m.from === id && m.time > (read[id] ?? 0));
 const clock = s => `${s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") : Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -268,30 +295,40 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
-function icon(id, label, onclick) {
-  const b = el("button", { className: "icon", onclick });
+function icon(id) {
+  const t = document.createElement("template");
+  t.innerHTML = `<svg><use href="#${id}"/></svg>`;
+  return t.content;
+}
+
+function round(id, label, onclick, className = "") {
+  const b = el("button", { className: "rnd " + className, onclick }, icon(id));
   b.setAttribute("aria-label", label);
-  b.innerHTML = `<svg><use href="#${id}"/></svg>`;
   return b;
 }
 
+/** Das Gesicht aus dem Skin, beide Ebenen; ohne Skin der Anfangsbuchstabe. */
 function face(id, status) {
-  const c = contacts.get(id), n = name(id);
+  const c = person(id), n = name(id), skin = c?.skin ?? "";
   const e = el("div", { className: "face " + (status ? c?.online ? "online" : "offline" : "") }, n[0].toUpperCase());
   e.style.background = `hsl(${[...id].reduce((h, x) => h * 31 + x.charCodeAt(0) | 0, 7) & 255} 40% 48%)`;
-  if (/^https:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(c?.skin ?? ""))
+  if (/^https:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]+$/.test(skin))
     for (const x of [1, 5]) {
       const i = el("i");
-      i.style.backgroundImage = `url(${c.skin})`;
+      i.style.backgroundImage = `url(${skin})`;
       i.style.backgroundPosition = `${x / 7 * 100}% ${1 / 7 * 100}%`;
       e.append(i);
     }
   return e;
 }
 
+const main = (title, sub) => el("div", { className: "main" }, el("b", {}, title), el("span", {}, sub));
+const presence = c => c.online ? "online" : "offline";
+
 function show(v) {
   view = v;
-  for (const id of ["pair", "lists", "chat", "call"]) $(id).hidden = id !== v;
+  if (v !== "pick") picking = null;
+  for (const m of document.querySelectorAll("main")) m.hidden = m.id !== v;
   render();
 }
 
@@ -306,96 +343,156 @@ function markRead() {
   if (isUnread(peer)) sendJson({ op: "read", peer });
 }
 
-function dial(id, video) {
-  if (call && call.state !== "ended") return;
+/** Ruft an oder holt die Freunde in den laufenden Anruf. */
+function dial(ids, video) {
+  if (!ids.length) return;
   unlockAudio();
-  sendJson({ op: "call", to: id, video });
+  sendJson({ op: "call", to: ids, video });
+  if (talking()) show("call");
 }
 
 function render() {
-  const talking = call && call.state !== "ended" && view !== "call";
-  document.body.classList.toggle("incall", !!talking);
-  $("returnCall").hidden = !talking;
-  if (talking) $("returnCall").textContent = `${name(call.peer)} · Zurück zum Anruf`;
-  if (view === "lists") tab === "chats" ? renderChats() : renderCalls();
-  if (view === "chat") renderChat();
-  if (view === "call" && call) renderCall();
+  const back = talking() && view !== "call";
+  document.body.classList.toggle("incall", !!back);
+  $("returnCall").hidden = !back;
+  if (back) $("returnCall").textContent = `${title()} · Zurück zum Anruf`;
+  ({ home: renderHome, calls: renderCalls, chats: renderChats, friends: renderFriends, pick: renderPick, chat: renderChat, call: () => call && renderCall() })[view]?.();
 }
 
-function people() {
-  return [...contacts.values()].filter(c => c.id !== me).sort((a, b) => b.online - a.online || a.name.localeCompare(b.name));
+const byName = (a, b) => a.name.localeCompare(b.name);
+const friends = () => [...contacts.values()].filter(c => c.status === "friend").sort((a, b) => b.online - a.online || byName(a, b));
+const lonely = () => el("li", { className: "empty" }, "Füge zuerst Freunde hinzu.");
+
+function renderHome() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("de", { hour: "2-digit", minute: "2-digit" });
+  $("date").textContent = now.toLocaleDateString("de", { weekday: "long", day: "numeric", month: "long" });
+  badge("openChats", friends().filter(c => isUnread(c.id)).length);
+  badge("openFriends", [...contacts.values()].filter(c => c.status === "incoming").length);
 }
 
-function lists(title, items) {
-  $("listTitle").textContent = title;
-  document.querySelectorAll("nav button").forEach(b => b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  $("list").replaceChildren(...items.length ? items : [el("li", { className: "head" }, "Noch ist kein anderer Spieler da.")]);
+function badge(id, n) {
+  const e = $(id).querySelector("em");
+  e.textContent = Math.min(n, 99);
+  e.hidden = !n;
+}
+
+function renderCalls() {
+  $("group").disabled = friends().length < 2;
+  const rows = friends().map(c => el("li", { className: "row" }, face(c.id, true), main(c.name, presence(c)),
+    round("phone", `${c.name} anrufen`, () => dial([c.id], false)), round("video", `Videoanruf mit ${c.name}`, () => dial([c.id], true))));
+  if (!rows.length) rows.push(lonely());
+  if (calls.length) rows.push(el("li", { className: "head" }, "Verlauf"));
+  for (const c of calls.slice().reverse()) {
+    const done = c.result === "done";
+    const what = (c.out ? "Ausgehend" : done ? "Eingehend" : "Verpasst") + (c.video ? " · Video" : "") + (done ? " · " + clock(c.seconds) : "");
+    rows.push(el("li", {}, el("button", { className: "row" + (c.out || done ? "" : " missed"), onclick: () => dial(c.with.map(p => p.id), c.video) },
+      main(c.with.map(p => p.name).join(", "), what), el("time", {}, when(c.time)))));
+  }
+  $("callList").replaceChildren(...rows);
 }
 
 function renderChats() {
   const last = new Map(messages.map(m => [other(m), m]));
-  lists("Nachrichten", people().sort((a, b) => (last.get(b.id)?.time ?? 0) - (last.get(a.id)?.time ?? 0)).map(c => {
+  const rows = friends().sort((a, b) => (last.get(b.id)?.time ?? 0) - (last.get(a.id)?.time ?? 0)).map(c => {
     const m = last.get(c.id);
-    return el("li", { className: isUnread(c.id) ? "unread" : "" }, el("button", { className: "row", onclick: () => openChat(c.id) },
-      face(c.id, true), el("div", { className: "main" }, el("b", {}, c.name), el("span", {}, m?.text ?? "Schreib die erste Nachricht")),
-      el("time", {}, m ? when(m.time) : "")));
-  }));
+    return el("li", {}, el("button", { className: "row" + (isUnread(c.id) ? " unread" : ""), onclick: () => openChat(c.id) },
+      face(c.id, true), main(c.name, m?.text ?? "Schreib die erste Nachricht"), el("time", {}, m ? when(m.time) : "")));
+  });
+  $("chatList").replaceChildren(...rows.length ? rows : [lonely()]);
 }
 
-function renderCalls() {
-  const rows = people().map(c => el("li", {}, face(c.id, true),
-    el("div", { className: "main" }, el("b", {}, c.name), el("span", {}, c.online ? "online" : "offline")),
-    icon("phone", `${c.name} anrufen`, () => dial(c.id, false)), icon("video", `Videoanruf mit ${c.name}`, () => dial(c.id, true))));
-  if (calls.length) rows.push(el("li", { className: "head" }, "Verlauf"));
-  for (const c of calls.slice().reverse()) {
-    const out = c.from === me, done = c.result === "done";
-    const what = (out ? "Ausgehend" : done ? "Eingehend" : "Verpasst") + (c.video ? " · Video" : "") + (done ? " · " + clock(c.seconds) : "");
-    rows.push(el("li", { className: !out && !done ? "missed" : "" }, el("button", { className: "row", onclick: () => dial(other(c), c.video) },
-      face(other(c)), el("div", { className: "main" }, el("b", {}, name(other(c))), el("span", {}, what)), el("time", {}, when(c.time)))));
-  }
-  lists("Telefon", rows);
+function renderFriends() {
+  const state = { friend: presence, incoming: () => "möchte dein Freund sein", outgoing: () => "angefragt" };
+  const rows = [...contacts.values()].sort((a, b) => (b.status === "incoming") - (a.status === "incoming") || byName(a, b)).map(c => el("li", { className: "row" },
+    face(c.id), main(c.name, state[c.status](c)),
+    ...c.status === "incoming" ? [round("plus", `Anfrage von ${c.name} annehmen`, () => sendJson({ op: "accept_contact", id: c.id }), "ok")] : [],
+    round("x", `${c.name} entfernen`, () => confirm(`${c.name} entfernen?`) && sendJson({ op: "remove", id: c.id }), "del")));
+  $("friendList").replaceChildren(...rows.length ? rows : [el("li", { className: "empty" }, "Gib den Minecraft-Namen ein. Ihr könnt euch anrufen und schreiben, sobald ihr euch gegenseitig hinzugefügt habt.")]);
+}
+
+const talking = () => call && call.state !== "ended";
+
+/** Freunde auswählen, für einen Gruppenanruf oder zum Dazuholen. */
+function renderPick() {
+  const adding = talking(), inside = adding ? call.members : [], free = MAX_MEMBERS - 1 - inside.length;
+  for (const m of inside) picking.delete(m.id);
+  const rows = friends().filter(c => !inside.some(m => m.id === c.id)).map(c => {
+    const b = el("button", { className: "row", onclick: () => { picking.delete(c.id) || picking.size < free && picking.add(c.id); render(); } },
+      face(c.id), main(c.name, presence(c)), el("span", { className: "dot" }, icon("check")));
+    b.setAttribute("aria-pressed", picking.has(c.id));
+    return el("li", {}, b);
+  });
+  $("pickList").replaceChildren(...rows.length ? rows : [el("li", { className: "empty" }, "Keine weiteren Freunde.")]);
+  $("pickName").textContent = adding ? "Dazuholen" : "Gruppenanruf";
+  $("pickCall").textContent = `${adding ? "Hinzufügen" : "Anruf"} (${picking.size})`;
+  $("pickVideo").textContent = `Video (${picking.size})`;
+  $("pickVideo").hidden = !!adding;
+  $("pickCall").disabled = $("pickVideo").disabled = !picking.size;
+}
+
+function openPick() {
+  picking = new Set();
+  show("pick");
 }
 
 function renderChat() {
   $("chatName").textContent = name(peer);
   const box = $("bubbles"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   box.replaceChildren(...messages.filter(m => other(m) === peer).map(m =>
-    el("li", { className: m.from === me ? "own" : "" }, m.text, el("time", {}, when(m.time)))));
+    el("li", { className: m.from === me ? "own" : "" }, el("p", {}, m.text), el("time", {}, when(m.time)))));
   if (atEnd) box.scrollTop = 1e9;
 }
 
 const REASONS = { busy: "Besetzt", offline: "Nicht erreichbar", declined: "Anruf abgelehnt", missed: "Keine Antwort", elsewhere: "Auf anderem Gerät angenommen", lost: "Verbindung getrennt" };
 
+function tile(m) {
+  let t = [...$("tiles").children].find(t => t.dataset.id === m.id);
+  if (!t) {
+    t = el("div", { className: "tile" }, el("canvas", { hidden: true }), face(m.id), el("p"));
+    t.dataset.id = m.id;
+    $("local").before(t);
+  }
+  return t;
+}
+
 function renderCall() {
   const s = call.state, live = s === "active" || s === "outgoing";
-  $("callName").textContent = name(call.peer);
+  $("callName").textContent = title();
   $("callState").textContent = {
     outgoing: "Klingelt …",
     ringing: call.video ? "Eingehender Videoanruf" : "Eingehender Anruf",
-    active: clock(Math.floor((Date.now() - call.since) / 1000)) + (call.peerMuted ? " · stummgeschaltet" : ""),
+    active: clock(Math.floor((Date.now() - call.since) / 1000)) + (call.members.length === 1 && call.members[0].muted ? " · stummgeschaltet" : ""),
     ended: REASONS[call.reason] ?? "Anruf beendet",
   }[s];
-  if (s !== "active" || !call.peerCamera) $("remote").hidden = true;
+  for (const t of document.querySelectorAll(".tile")) if (!call.members.some(m => m.id === t.dataset.id)) t.remove();
+  for (const m of call.members) {
+    const t = tile(m), c = t.querySelector("canvas");
+    if (s !== "active" || !m.camera) c.hidden = true;
+    t.querySelector(".face").hidden = !c.hidden;
+    t.querySelector("p").textContent = m.name + (m.ringing ? " · klingelt" : m.muted ? " · stumm" : "");
+  }
   const big = s === "outgoing";
+  $("tiles").classList.toggle("group", s === "active" && call.members.length > 1);
+  $("tiles").classList.toggle("self", big && !!stream);
+  $("call").classList.toggle("grouped", s === "active" && call.members.length > 1);
+  // Über einem Bild braucht die Schrift einen dunklen Verlauf.
+  $("call").classList.toggle("filmed", big ? !!stream : call.members.length === 1 && !$("tiles").querySelector("canvas")?.hidden);
   $("local").hidden = !live || !stream;
   $("local").classList.toggle("big", big);
   $("local").classList.toggle("mirror", call.front);
-  const noPicture = $("remote").hidden && !(big && stream);
-  if ($("callFace").dataset.id !== (noPicture ? call.peer : "")) {
-    $("callFace").dataset.id = noPicture ? call.peer : "";
-    $("callFace").replaceChildren(...noPicture ? [face(call.peer)] : []);
-  }
   $("ringing").hidden = s !== "ringing";
   $("active").hidden = !live;
   $("mic-b").setAttribute("aria-pressed", !call.muted);
+  $("mic-b").querySelector("use").setAttribute("href", call.muted ? "#micoff" : "#mic");
   $("speaker-b").setAttribute("aria-pressed", call.speaker);
-  $("camera-b").setAttribute("aria-pressed", !!(call.video && call.camera));
-  $("camera-b").disabled = $("flip-b").disabled = !call.video;
+  $("camera-b").setAttribute("aria-pressed", !!call.camera);
 }
 
 let toastTimer;
-function toast(text, onclick = null) {
-  $("toast").textContent = text;
+function toast(text, onclick = null, title = "Blockphone") {
+  $("toast").firstChild.textContent = title;
+  $("toast").lastChild.textContent = text;
   $("toast").onclick = () => { $("toast").hidden = true; onclick?.(); };
   $("toast").hidden = false;
   clearTimeout(toastTimer);
@@ -407,11 +504,12 @@ function toast(text, onclick = null) {
 $("pairForm").onsubmit = e => {
   e.preventDefault();
   const a = $("address").value.trim();
-  if (!validAddress(a)) return toast("Die Serveradresse muss mit wss:// beginnen.");
+  if (!validAddress(a)) return toast("Die Relay-Adresse muss mit wss:// beginnen.");
   store.set("address", a);
   localStorage.removeItem("blockphone.token");
   connect({ code: $("code").value.replace(/\s/g, "") });
 };
+$("code").oninput = e => e.target.value = e.target.value.replace(/\s/g, "").slice(0, 8);
 $("unpair").onclick = () => {
   if (!confirm("Dieses Smartphone vom Spiel trennen?")) return;
   wanted = false;
@@ -419,10 +517,14 @@ $("unpair").onclick = () => {
   ws.close();
   show("pair");
 };
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-$("chatBack").onclick = () => show("lists");
-$("chatCall").onclick = () => dial(peer, false);
-$("chatVideo").onclick = () => dial(peer, true);
+$("openCalls").onclick = () => show("calls");
+$("openChats").onclick = () => show("chats");
+$("openFriends").onclick = () => show("friends");
+document.querySelectorAll(".back").forEach(b => b.onclick = () => show(view === "chat" ? "chats" : view === "pick" ? talking() ? "call" : "calls" : "home"));
+$("group").onclick = $("add-b").onclick = openPick;
+setInterval(() => view === "home" && renderHome(), 5000);
+$("chatCall").onclick = () => dial([peer], false);
+$("chatVideo").onclick = () => dial([peer], true);
 $("sendForm").onsubmit = e => {
   e.preventDefault();
   const text = $("text").value.trim();
@@ -432,6 +534,13 @@ $("sendForm").onsubmit = e => {
   $("text").value = "";
   $("bubbles").scrollTop = 1e9;
 };
+$("addForm").onsubmit = e => {
+  e.preventDefault();
+  sendJson({ op: "add", name: $("friend").value.trim() });
+  $("friend").value = "";
+};
+$("pickCall").onclick = () => dial([...picking], !!call?.video);
+$("pickVideo").onclick = () => dial([...picking], true);
 $("accept").onclick = async () => {
   $("accept").disabled = true;
   await openMedia();
@@ -447,7 +556,11 @@ $("mic-b").onclick = async () => {
 $("speaker-b").onclick = () => { call.speaker = !call.speaker; if (audio?.gain) audio.gain.gain.value = call.speaker ? 1 : 0.25; render(); };
 $("camera-b").onclick = async () => { call.camera = !call.camera; call.camera ? await openCamera() : closeCamera(); sendState(); render(); };
 $("flip-b").onclick = async () => { call.front = !call.front; if (call.camera) await openCamera(); render(); };
-$("msg-b").onclick = () => openChat(call.peer);
+$("msg-b").onclick = () => {
+  const [m, more] = call.members;
+  if (!more && contacts.get(m.id)?.status === "friend") return openChat(m.id);
+  show("chats");
+};
 $("returnCall").onclick = () => show("call");
 document.addEventListener("pointerdown", unlockAudio);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && view === "chat") markRead(); });
@@ -455,7 +568,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && vi
 // Start: ein Link aus dem Spiel füllt das Formular vor, gekoppelt wird erst auf Tippen.
 const [linkAddress, linkCode] = decodeURIComponent(location.hash.slice(1)).split("|");
 if (location.hash) history.replaceState(null, "", location.pathname);
-$("address").value = linkAddress || store.get("address") || "";
+$("address").value = linkAddress || store.get("address") || RELAY;
+$("own").open = $("address").value !== RELAY || !RELAY;
 if (linkCode) $("code").value = linkCode;
 else if (store.get("token")) connect();
 if (linkCode || !store.get("token")) show("pair");

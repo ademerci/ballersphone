@@ -60,7 +60,7 @@ public final class PhoneCamera {
             img.setRGB(0, 0, W, H, shot.getPixels(), 0, W);
             preview = img;
             Phone.dirty = true;
-            Media.encodeAndSend(img);
+            Media.encodeAndSend(img, Phone.group());
         }
     }
 }

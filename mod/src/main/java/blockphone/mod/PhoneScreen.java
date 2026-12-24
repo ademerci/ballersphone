@@ -1,6 +1,5 @@
 package blockphone.mod;
 
-import blockphone.common.Proto;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.*;
@@ -35,7 +34,7 @@ final class PhoneScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
-        boolean typing = Phone.page == Phone.Page.CHAT;
+        boolean typing = Phone.typing();
         if (!typing && BlockphoneClient.OPEN.matches(e)) {
             onClose();
             return true;
@@ -45,14 +44,14 @@ final class PhoneScreen extends Screen {
         if (typing && e.key() == GLFW.GLFW_KEY_BACKSPACE && !Phone.draft.isEmpty())
             Phone.draft = Phone.draft.substring(0, Phone.draft.offsetByCodePoints(Phone.draft.length(), -1));
         if (typing && e.isPaste()) type(minecraft.keyboardHandler.getClipboard());
-        if (typing && e.isConfirmation() && e.key() != GLFW.GLFW_KEY_SPACE) Phone.sendDraft();
+        if (typing && e.isConfirmation() && e.key() != GLFW.GLFW_KEY_SPACE) Phone.submit();
         Phone.dirty = true;
         return super.keyPressed(e);
     }
 
     @Override
     public boolean charTyped(CharacterEvent e) {
-        if (Phone.page != Phone.Page.CHAT || !e.isAllowedChatCharacter()) return false;
+        if (!Phone.typing() || !e.isAllowedChatCharacter()) return false;
         type(e.codepointAsString());
         return true;
     }

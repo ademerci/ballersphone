@@ -1,5 +1,5 @@
-// Läuft im Audio-Thread. Leitung: 16 kHz mono, G.711 µ-law, wie blockphone.common.Proto.
-const RATE = 16000, CHUNK = 640;
+// Läuft im Audio-Thread. Leitung: 16 kHz mono, G.711 µ-law, wie Proto.java in der Mod.
+const RATE = 16000, CHUNK = 1280;
 
 function toMulaw(x) {
   const pcm = Math.max(-32768, Math.min(32767, Math.round(x * 32767)));
@@ -28,24 +28,39 @@ registerProcessor("mic", class extends AudioWorkletProcessor {
   }
 });
 
-registerProcessor("speaker", class extends AudioWorkletProcessor {
+/** Puffer einer Stimme. */
+class Voice {
   buf = new Float32Array(RATE); read = 0; write = 0; playing = false;
+  add(data) {
+    for (const b of data) this.buf[this.write++ % RATE] = fromMulaw(b);
+    // Mehr als 400 ms Rückstand: aufholen statt immer später spielen.
+    if (this.write - this.read > RATE * 0.4) this.read = this.write - RATE * 0.16;
+  }
+  next() {
+    // Erst nach 120 ms Vorrat beginnen, das überbrückt schwankende Laufzeiten.
+    if (!this.playing) this.playing = this.write - this.read >= RATE * 0.12;
+    if (!this.playing || this.write - this.read < 2) { this.playing = false; return 0; }
+    const k = Math.floor(this.read), f = this.read - k;
+    this.read += RATE / sampleRate;
+    return this.buf[k % RATE] * (1 - f) + this.buf[(k + 1) % RATE] * f;
+  }
+}
+
+registerProcessor("speaker", class extends AudioWorkletProcessor {
+  voices = new Map();
   constructor() {
     super();
+    // Erstes Byte ist der Platz des Sprechers im Gespräch.
     this.port.onmessage = ({ data }) => {
-      for (const b of data) this.buf[this.write++ % RATE] = fromMulaw(b);
-      // Mehr als 400 ms Rückstand: aufholen statt immer später spielen.
-      if (this.write - this.read > RATE * 0.4) this.read = this.write - RATE * 0.12;
+      if (!this.voices.has(data[0])) this.voices.set(data[0], new Voice());
+      this.voices.get(data[0]).add(data.subarray(1));
     };
   }
   process(_, [[ch]]) {
-    // Erst nach 80 ms Vorrat beginnen, das überbrückt schwankende Laufzeiten.
-    if (!this.playing) this.playing = this.write - this.read >= RATE * 0.08;
     for (let i = 0; i < ch.length; i++) {
-      if (!this.playing || this.write - this.read < 2) { this.playing = false; ch[i] = 0; continue; }
-      const k = Math.floor(this.read), f = this.read - k;
-      ch[i] = this.buf[k % RATE] * (1 - f) + this.buf[(k + 1) % RATE] * f;
-      this.read += RATE / sampleRate;
+      let x = 0;
+      for (const v of this.voices.values()) x += v.next();
+      ch[i] = Math.max(-1, Math.min(1, x));
     }
     return true;
   }

@@ -1,6 +1,5 @@
 package blockphone.mod;
 
-import blockphone.common.Proto;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -13,18 +12,27 @@ import net.minecraft.sounds.SoundEvents;
 import java.awt.image.BufferedImage;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /** Zustand des Handys. Wird nur auf dem Client-Thread verändert. */
 public final class Phone {
-    record Contact(String id, String name, String skin, boolean online) {}
+    record Contact(String id, String name, String skin, String status, boolean online) {
+        boolean friend() {
+            return status.equals("friend");
+        }
+    }
 
     record Msg(String from, String to, String text, long time) {}
 
-    record CallLog(String from, String to, boolean video, long time, int seconds, String result) {}
+    record Peer(String id, String name) {}
+
+    record CallLog(List<Peer> with, boolean video, boolean out, long time, int seconds, String result) {}
+
+    record Member(String id, String name, String skin, boolean by, int slot, boolean ringing, boolean camera, boolean muted) {}
 
     record Banner(String title, String text, String peer, long until) {}
 
-    enum Page { HOME, CALLS, CHATS, CHAT, LINK, CALL, RECENTS }
+    enum Page { HOME, CALLS, CHATS, CHAT, FRIENDS, PICK, LINK, CALL, RECENTS }
 
     enum CallState { NONE, OUTGOING, RINGING, ACTIVE, ENDED }
 
@@ -33,16 +41,19 @@ public final class Phone {
     static final List<Msg> messages = new ArrayList<>();
     static final List<CallLog> calls = new ArrayList<>();
     static final Map<String, Long> read = new HashMap<>();
+    static final Set<String> picked = new LinkedHashSet<>();
     static String me = "", chatPeer = "", draft = "", linkCode = "";
     static Page page = Page.HOME;
     static Banner banner;
     static double scroll;
 
     static CallState call = CallState.NONE;
-    static String peer = "", endReason = "";
-    static boolean video, muted, speaker, camera, frontCamera, peerCamera, peerMuted;
+    static List<Member> members = List.of();
+    /** Letztes Bild je Platz im Gespräch. */
+    static final Map<Integer, BufferedImage> frames = new HashMap<>();
+    static String endTitle = "", endReason = "";
+    static boolean video, muted, speaker, camera, frontCamera;
     static long since;
-    static BufferedImage remoteFrame;
 
     static boolean open;
     static boolean dirty = true;
@@ -63,9 +74,17 @@ public final class Phone {
         return open || call != CallState.NONE;
     }
 
+    static boolean typing() {
+        return page == Page.CHAT || page == Page.FRIENDS;
+    }
+
     static String name(String id) {
         Contact c = contacts.get(id);
         return c == null ? "Unbekannt" : c.name;
+    }
+
+    static String callTitle() {
+        return call == CallState.ENDED ? endTitle : members.stream().map(Member::name).collect(Collectors.joining(", "));
     }
 
     static void reset() {
@@ -74,17 +93,18 @@ public final class Phone {
         messages.clear();
         calls.clear();
         read.clear();
+        picked.clear();
+        frames.clear();
+        members = List.of();
         me = chatPeer = draft = linkCode = "";
         page = Page.HOME;
         call = CallState.NONE;
         banner = null;
-        remoteFrame = null;
         dirty = true;
     }
 
     static void tick() {
         ticks++;
-        if (!joined() && ticks % 40 == 0 && Net.available()) Net.send("hello");
         if (call == CallState.RINGING && ticks % 30 == 0) sound(SoundEvents.NOTE_BLOCK_CHIME, 1.2f);
         if (call == CallState.OUTGOING && ticks % 50 == 0) sound(SoundEvents.NOTE_BLOCK_PLING, 0.7f);
         if (call == CallState.ENDED && System.currentTimeMillis() - since > 2500) {
@@ -96,33 +116,52 @@ public final class Phone {
             dirty = true;
         }
         if (ticks % 10 == 0) dirty = true;
-        if (sendsVideo() && ticks % 2 == 0) PhoneCamera.capture();
+        // In Gruppen seltener und kleiner, weil jeder alle anderen Bilder empfangen muss.
+        if (sendsVideo() && ticks % (group() ? 4 : 2) == 0) PhoneCamera.capture();
+    }
+
+    static boolean group() {
+        return members.size() > 1;
     }
 
     static boolean sendsVideo() {
-        return video && camera && (call == CallState.ACTIVE || call == CallState.OUTGOING);
+        return camera && (call == CallState.ACTIVE || call == CallState.OUTGOING);
     }
 
     static void receive(byte[] f) {
         if (f.length < 2) return;
-        if (f[0] == Proto.AUDIO && call == CallState.ACTIVE) Media.play(f, speaker);
-        else if (f[0] == Proto.VIDEO && call == CallState.ACTIVE) Media.decode(f);
-        else if (f[0] == Proto.JSON)
+        if (f[0] == Proto.JSON)
             handle(JsonParser.parseString(new String(f, 1, f.length - 1, StandardCharsets.UTF_8)).getAsJsonObject());
+        else if (call == CallState.ACTIVE && f[0] == Proto.AUDIO) Media.play(f);
+        else if (call == CallState.ACTIVE && f[0] == Proto.VIDEO) Media.decode(f);
     }
 
     private static void handle(JsonObject o) {
         dirty = true;
         switch (o.get("op").getAsString()) {
+            case "challenge" -> Net.login(o.get("nonce").getAsString());
             case "welcome" -> {
                 reset();
-                me = o.get("me").getAsString();
+                Net.welcomed();
+                me = o.getAsJsonObject("me").get("id").getAsString();
                 o.getAsJsonArray("contacts").forEach(c -> put(GSON.fromJson(c, Contact.class)));
                 o.getAsJsonArray("messages").forEach(m -> messages.add(GSON.fromJson(m, Msg.class)));
                 o.getAsJsonArray("calls").forEach(c -> calls.add(GSON.fromJson(c, CallLog.class)));
                 o.getAsJsonObject("read").asMap().forEach((k, v) -> read.put(k, v.getAsLong()));
             }
-            case "contact" -> put(GSON.fromJson(o.get("contact"), Contact.class));
+            case "contact" -> {
+                Contact c = GSON.fromJson(o.get("contact"), Contact.class), old = contacts.get(c.id);
+                put(c);
+                String was = old == null ? "" : old.status;
+                if (c.status.equals("incoming") && !was.equals("incoming")) notice(c.name, "möchte dein Freund sein", "");
+                if (c.friend() && was.equals("outgoing")) notice(c.name, "ist jetzt dein Freund", c.id);
+            }
+            case "uncontact" -> {
+                String id = o.get("id").getAsString();
+                contacts.remove(id);
+                picked.remove(id);
+                if (page == Page.CHAT && chatPeer.equals(id)) go(Page.CHATS);
+            }
             case "msg" -> {
                 Msg m = GSON.fromJson(o.get("msg"), Msg.class);
                 messages.add(m);
@@ -136,23 +175,15 @@ public final class Phone {
             }
             case "read" -> read.put(o.get("peer").getAsString(), o.get("time").getAsLong());
             case "log" -> calls.add(GSON.fromJson(o.get("call"), CallLog.class));
-            case "calling" -> start(CallState.OUTGOING, o);
-            case "ring" -> start(CallState.RINGING, o);
-            case "connected" -> {
-                start(CallState.ACTIVE, o);
-                Media.start();
-                sendState();
-            }
-            case "state" -> {
-                peerCamera = o.get("camera").getAsBoolean();
-                peerMuted = o.get("muted").getAsBoolean();
-                if (!peerCamera) remoteFrame = null;
-            }
+            case "call" -> call(o);
             case "ended" -> {
                 Media.stop();
-                peer = o.get("peer").getAsString();
+                String names = String.join(", ", GSON.fromJson(o.get("names"), String[].class));
+                endTitle = names.isEmpty() ? callTitle() : names;
                 endReason = o.get("reason").getAsString();
                 call = CallState.ENDED;
+                members = List.of();
+                frames.clear();
                 since = System.currentTimeMillis();
                 go(Page.CALL);
                 sound(SoundEvents.NOTE_BLOCK_PLING, 0.5f);
@@ -168,22 +199,28 @@ public final class Phone {
         Faces.load(c.id, c.skin);
     }
 
-    private static void start(CallState state, JsonObject o) {
-        boolean fresh = !inCall();
-        call = state;
-        peer = o.get("peer").getAsString();
+    /** Das Relay schickt nach jeder Änderung den ganzen Anruf. */
+    private static void call(JsonObject o) {
+        CallState next = CallState.valueOf(o.get("state").getAsString().toUpperCase(Locale.ROOT)), old = call;
+        members = List.of(GSON.fromJson(o.get("members"), Member[].class));
+        members.forEach(m -> Faces.load(m.id, m.skin));
+        frames.keySet().removeIf(slot -> members.stream().noneMatch(m -> m.slot == slot && m.camera));
         video = o.get("video").getAsBoolean();
-        since = System.currentTimeMillis();
+        boolean fresh = !inCall();
+        call = next;
         if (fresh) {
             muted = false;
             speaker = frontCamera = true;
             camera = video;
-            remoteFrame = null;
+            frames.clear();
             PhoneCamera.preview = null;
+            go(Page.CALL);
         }
-        peerCamera = video;
-        peerMuted = false;
-        go(Page.CALL);
+        if (next != old) since = System.currentTimeMillis() - o.get("seconds").getAsLong() * 1000;
+        if (next == CallState.ACTIVE && old != CallState.ACTIVE) {
+            Media.start();
+            sendState();
+        }
     }
 
     private static void notice(String title, String text, String peer) {
@@ -194,7 +231,9 @@ public final class Phone {
         if (page != p) PhoneUi.remember(page);
         page = p;
         scroll = 0;
+        draft = "";
         dirty = true;
+        if (p == Page.PICK) picked.clear();
         if (p == Page.LINK) {
             linkCode = "";
             Net.send("link");
@@ -203,7 +242,6 @@ public final class Phone {
 
     static void chat(String id) {
         chatPeer = id;
-        draft = "";
         go(Page.CHAT);
         markRead();
     }
@@ -217,14 +255,20 @@ public final class Phone {
         return !id.equals(me) && messages.stream().anyMatch(m -> m.from.equals(id) && m.time > seen);
     }
 
-    static void sendDraft() {
-        if (!draft.isBlank()) Net.send("msg", "to", chatPeer, "text", draft.strip());
+    static void submit() {
+        if (!draft.isBlank()) {
+            if (page == Page.CHAT) Net.send("msg", "to", chatPeer, "text", draft.strip());
+            else Net.send("add", "name", draft.strip());
+        }
         draft = "";
         dirty = true;
     }
 
-    static void dial(String id, boolean withVideo) {
-        if (!inCall()) Net.send("call", "to", id, "video", withVideo);
+    /** Ruft an oder holt die Freunde in den laufenden Anruf. */
+    static void dial(Collection<String> ids, boolean withVideo) {
+        if (ids.isEmpty()) return;
+        Net.send("call", "to", ids, "video", withVideo);
+        if (inCall()) go(Page.CALL);
     }
 
     static void accept() {
@@ -238,7 +282,7 @@ public final class Phone {
     static void sendState() {
         if (!camera) PhoneCamera.preview = null;
         dirty = true;
-        Net.send("state", "camera", video && camera, "muted", muted);
+        Net.send("state", "camera", camera, "muted", muted);
     }
 
     static void sound(Holder<SoundEvent> s, float pitch) {

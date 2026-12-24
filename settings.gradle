@@ -6,4 +6,4 @@ pluginManagement {
     }
 }
 rootProject.name = 'blockphone'
-include 'mod', 'plugin'
+include 'mod'

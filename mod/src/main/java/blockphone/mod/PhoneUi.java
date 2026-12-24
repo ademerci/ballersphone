@@ -14,7 +14,7 @@ import java.util.List;
 /** Zeichnet die Oberfläche mit Java2D in logischen Punkten und merkt sich die klickbaren Flächen. */
 final class PhoneUi {
     static final int W = 270, H = 560, SCALE = 2, PX_W = W * SCALE, PX_H = H * SCALE, RADIUS = 38;
-    private static final int BEZEL = 7, L = 22, R = W - 22, TOP = 48, BOTTOM = H - 34;
+    static final int BEZEL = 7, L = 22, R = W - 22, TOP = 48, BOTTOM = H - 34;
     private static final Color BG = new Color(0x12151c), CARD = new Color(0x1e232e), TEXT = new Color(0xf2f4f8),
             DIM = new Color(0x98a0b0), GREEN = new Color(0x35c46a), RED = new Color(0xe8505b), BLUE = new Color(0x3f7cf4);
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm"), DAY = DateTimeFormatter.ofPattern("dd.MM.");
@@ -70,6 +70,8 @@ final class PhoneUi {
             case CALLS -> calls();
             case CHATS -> chats();
             case CHAT -> chat();
+            case FRIENDS -> friends();
+            case PICK -> pick();
             case LINK -> link();
             case CALL -> call();
             case RECENTS -> recents();
@@ -77,7 +79,7 @@ final class PhoneUi {
         g.setClip(glass);
         if (Phone.inCall() && Phone.page != Page.CALL) {
             round(L, 34, R - L, 20, 10, GREEN);
-            center(Phone.name(Phone.peer) + " · Zurück zum Anruf", W / 2, 48, font(10, true), Color.WHITE);
+            center(fit(Phone.callTitle(), 110, font(10, true)) + " · Zurück zum Anruf", W / 2, 48, font(10, true), Color.WHITE);
             hit(L, 32, R - L, 24, () -> Phone.go(Page.CALL));
         }
         text(TIME.format(LocalTime.now()), 32, 27, font(11, true), TEXT);
@@ -103,11 +105,13 @@ final class PhoneUi {
         long unread = Phone.contacts.keySet().stream().filter(Phone::unread).count();
         app(0, "Telefon", GREEN, 'p', 0, Page.CALLS);
         app(1, "Nachrichten", BLUE, 'm', unread, Page.CHATS);
-        app(2, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
+        long requests = Phone.contacts.values().stream().filter(c -> c.status().equals("incoming")).count();
+        app(2, "Freunde", new Color(0xe08a3c), 'u', requests, Page.FRIENDS);
+        app(3, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
     }
 
     private static void app(int i, String label, Color c, char icon, long badge, Page p) {
-        int x = 35 + i * 74, y = H - 130;
+        int x = 20 + i * 59, y = H - 130;
         round(x, y, 52, 52, 14, c);
         icon(icon, x + 26, y + 26, 24, Color.WHITE);
         center(label, x + 26, y + 67, font(10, false), Color.WHITE);
@@ -115,32 +119,37 @@ final class PhoneUi {
             circle(x + 49, y + 3, 9, RED);
             center("" + Math.min(badge, 99), x + 49, y + 7, font(10, true), Color.WHITE);
         }
-        hit(x - 8, y - 6, 68, 80, () -> Phone.go(p));
+        hit(x - 3, y - 6, 58, 80, () -> Phone.go(p));
     }
 
     private static void calls() {
         title("Telefon", null);
-        List<Contact> people = others();
-        double y = list(people.size() * 46 + 40 + Phone.calls.size() * 42);
+        button('g', R - 15, TOP + 22, 14, CARD, GREEN, () -> Phone.go(Page.PICK));
+        List<Contact> people = friendList();
+        double y = list(people.size() * 46 + 60 + Phone.calls.size() * 42);
+        if (people.isEmpty()) {
+            text("Füge zuerst Freunde hinzu.", L, y + 14, font(12, false), DIM);
+            y += 20;
+        }
         for (Contact c : people) {
             avatar(c.id(), L + 16, y + 20, 16);
             circle(L + 28, y + 32, 4.5, c.online() ? GREEN : new Color(0x5a6070));
             text(fit(c.name(), 110, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
             text(c.online() ? "online" : "offline", L + 42, y + 32, font(10, false), DIM);
-            button('p', R - 58, y + 20, 14, CARD, GREEN, () -> Phone.dial(c.id(), false));
-            button('v', R - 18, y + 20, 14, CARD, GREEN, () -> Phone.dial(c.id(), true));
+            button('p', R - 58, y + 20, 14, CARD, GREEN, () -> Phone.dial(List.of(c.id()), false));
+            button('v', R - 18, y + 20, 14, CARD, GREEN, () -> Phone.dial(List.of(c.id()), true));
             y += 46;
         }
         text("Verlauf", L, y + 24, font(12, true), DIM);
         y += 40;
         for (CallLog c : Phone.calls.reversed()) {
-            boolean outgoing = c.from().equals(Phone.me), missed = !c.result().equals("done");
-            String who = outgoing ? c.to() : c.from();
-            text(fit(Phone.name(who), 130, font(13, true)), L, y + 12, font(13, true), missed && !outgoing ? RED : TEXT);
+            boolean outgoing = c.out(), missed = !c.result().equals("done");
+            String who = String.join(", ", c.with().stream().map(Peer::name).toList());
+            text(fit(who, 150, font(13, true)), L, y + 12, font(13, true), missed && !outgoing ? RED : TEXT);
             String what = (outgoing ? "Ausgehend" : missed ? "Verpasst" : "Eingehend") + (c.video() ? " · Video" : "");
             text(missed ? what : what + " · " + clock(c.seconds()), L, y + 26, font(10, false), DIM);
             right(when(c.time()), R, y + 14, font(10, false), DIM);
-            hit(L, y - 4, R - L, 38, () -> Phone.dial(who, c.video()));
+            hit(L, y - 4, R - L, 38, () -> Phone.dial(c.with().stream().map(Peer::id).toList(), c.video()));
             y += 42;
         }
     }
@@ -149,9 +158,10 @@ final class PhoneUi {
         title("Nachrichten", null);
         Map<String, Msg> last = new HashMap<>();
         for (Msg m : Phone.messages) last.put(m.from().equals(Phone.me) ? m.to() : m.from(), m);
-        List<Contact> people = others();
+        List<Contact> people = friendList();
         people.sort(Comparator.comparingLong(c -> last.containsKey(c.id()) ? -last.get(c.id()).time() : 0));
         double y = list(people.size() * 52);
+        if (people.isEmpty()) text("Füge zuerst Freunde hinzu.", L, y + 14, font(12, false), DIM);
         for (Contact c : people) {
             Msg m = last.get(c.id());
             boolean unread = Phone.unread(c.id());
@@ -169,8 +179,8 @@ final class PhoneUi {
     private static void chat() {
         String id = Phone.chatPeer;
         title(fit(Phone.name(id), 110, font(17, true)), Page.CHATS);
-        button('p', R - 50, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(id, false));
-        button('v', R - 15, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(id, true));
+        button('p', R - 50, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(List.of(id), false));
+        button('v', R - 15, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(List.of(id), true));
         List<String> draft = wrap(Phone.draft, 170, font(12, false));
         int lines = Math.max(1, Math.min(4, draft.size()));
         double boxH = 14 + lines * 15, boxY = BOTTOM - boxH - 2, y = boxY - 10;
@@ -195,7 +205,71 @@ final class PhoneUi {
             for (int i = 0; i < lines; i++)
                 text(draft.get(draft.size() - lines + i) + (i == lines - 1 && blink ? "|" : ""), L + 12, boxY + 18 + i * 15, font(12, false), TEXT);
         }
-        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::sendDraft);
+        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::submit);
+    }
+
+    private static void friends() {
+        title("Freunde", null);
+        round(L, TOP + 46, R - L - 36, 29, 14, CARD);
+        boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
+        text(Phone.draft.isEmpty() ? "Minecraft-Name" : fit(Phone.draft, 160, font(12, false)) + (blink ? "|" : ""), L + 12, TOP + 65, font(12, false), Phone.draft.isEmpty() ? DIM : TEXT);
+        button('+', R - 14, TOP + 60, 14, BLUE, Color.WHITE, Phone::submit);
+        List<Contact> people = new ArrayList<>(Phone.contacts.values());
+        people.sort(Comparator.comparing((Contact c) -> !c.status().equals("incoming")).thenComparing(c -> c.name().toLowerCase(Locale.ROOT)));
+        double y = list(40 + people.size() * 46) + 40;
+        g.clipRect(0, TOP + 80, W, BOTTOM - TOP - 80);
+        if (people.isEmpty())
+            for (String s : wrap("Gib den Minecraft-Namen ein. Ihr könnt euch anrufen und schreiben, sobald ihr euch gegenseitig hinzugefügt habt.", R - L, font(12, false)))
+                text(s, L, y += 17, font(12, false), DIM);
+        for (Contact c : people) {
+            boolean incoming = c.status().equals("incoming");
+            avatar(c.id(), L + 16, y + 20, 16);
+            text(fit(c.name(), 105, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
+            text(incoming ? "möchte dein Freund sein" : c.friend() ? c.online() ? "online" : "offline" : "angefragt", L + 42, y + 32, font(10, false), DIM);
+            if (incoming) button('+', R - 50, y + 16, 13, GREEN, Color.WHITE, () -> Net.send("accept_contact", "id", c.id()));
+            button('x', R - 15, y + 16, 13, CARD, RED, () -> Net.send("remove", "id", c.id()));
+            y += 46;
+        }
+    }
+
+    /** Freunde auswählen, für einen Gruppenanruf oder zum Dazuholen. */
+    private static void pick() {
+        boolean adding = Phone.inCall();
+        title(adding ? "Dazuholen" : "Gruppenanruf", adding ? Page.CALL : Page.CALLS);
+        List<Contact> people = friendList();
+        people.removeIf(c -> Phone.members.stream().anyMatch(m -> m.id().equals(c.id())));
+        int free = Proto.MAX_MEMBERS - 1 - Phone.members.size();
+        double y = list(people.size() * 46 + 50);
+        Shape old = g.getClip();
+        g.clipRect(0, TOP + 44, W, BOTTOM - TOP - 94);
+        if (people.isEmpty()) text("Keine weiteren Freunde.", L, y + 14, font(12, false), DIM);
+        for (Contact c : people) {
+            boolean on = Phone.picked.contains(c.id());
+            avatar(c.id(), L + 16, y + 20, 16);
+            text(fit(c.name(), 140, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
+            text(c.online() ? "online" : "offline", L + 42, y + 32, font(10, false), DIM);
+            circle(R - 12, y + 20, 10, on ? BLUE : CARD);
+            if (on) icon('h', R - 12, y + 20, 13, Color.WHITE);
+            hit(L, y, R - L, 44, () -> {
+                if (!Phone.picked.remove(c.id()) && Phone.picked.size() < free) Phone.picked.add(c.id());
+            });
+            y += 46;
+        }
+        g.setClip(old);
+        int n = Phone.picked.size();
+        Color c = n == 0 ? CARD : GREEN;
+        if (adding) {
+            half("Hinzufügen (" + n + ")", L, R - L, c, () -> Phone.dial(List.copyOf(Phone.picked), Phone.video));
+        } else {
+            half("Anruf (" + n + ")", L, 109, c, () -> Phone.dial(List.copyOf(Phone.picked), false));
+            half("Video (" + n + ")", L + 117, 109, c, () -> Phone.dial(List.copyOf(Phone.picked), true));
+        }
+    }
+
+    private static void half(String label, int x, int w, Color c, Runnable r) {
+        round(x, BOTTOM - 42, w, 34, 17, c);
+        center(label, x + w / 2.0, BOTTOM - 21, font(12, true), Color.WHITE);
+        hit(x, BOTTOM - 42, w, 34, r);
     }
 
     private static double bubbleHeight(Msg m) {
@@ -217,7 +291,7 @@ final class PhoneUi {
     private static void link() {
         title("Smartphone koppeln", null);
         int y = TOP + 80;
-        for (String s : wrap("Öffne die Web-App auf deinem Smartphone und gib diesen Code ein. Er gilt fünf Minuten und nur einmal.", R - L, font(12, false))) {
+        for (String s : wrap("Öffne ademerci.github.io/blockphone auf deinem Smartphone und gib diesen Code ein. Er gilt fünf Minuten und nur einmal.", R - L, font(12, false))) {
             text(s, L, y, font(12, false), DIM);
             y += 17;
         }
@@ -236,27 +310,33 @@ final class PhoneUi {
 
     private static void call() {
         CallState s = Phone.call;
-        boolean outgoingVideo = Phone.video && s == CallState.OUTGOING;
-        BufferedImage back = s == CallState.ACTIVE ? Phone.remoteFrame : outgoingVideo ? PhoneCamera.preview : null;
+        boolean outgoingVideo = Phone.camera && s == CallState.OUTGOING, group = s == CallState.ACTIVE && Phone.group();
+        Member one = Phone.members.isEmpty() ? null : Phone.members.getFirst();
+        BufferedImage back = outgoingVideo ? PhoneCamera.preview : s == CallState.ACTIVE && !group ? Phone.frames.get(one.slot()) : null;
         g.setPaint(new GradientPaint(0, 0, new Color(0x24364d), 0, H, new Color(0x14161d)));
         g.fillRect(0, 0, W, H);
-        if (back != null) {
+        if (group) {
+            tiles();
+        } else if (back != null) {
             cover(back, 0, 0, W, H, outgoingVideo && Phone.frontCamera);
+        } else if (one != null) {
+            int shown = Math.min(3, Phone.members.size());
+            for (int i = 0; i < shown; i++) avatar(Phone.members.get(i).id(), W / 2.0 + (i - (shown - 1) / 2.0) * 70, 225, shown == 1 ? 48 : 30);
+            if (s == CallState.ACTIVE && Phone.video && !one.camera()) center("Kamera ist aus", W / 2, 300, font(11, false), DIM);
+        }
+        if (back != null || group) {
             g.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 130, new Color(0, true)));
             g.fillRect(0, 0, W, 130);
             g.setPaint(new GradientPaint(0, H - 190, new Color(0, true), 0, H, new Color(0, 0, 0, 190)));
             g.fillRect(0, H - 190, W, 190);
-        } else {
-            avatar(Phone.peer, W / 2.0, 225, 48);
-            if (s == CallState.ACTIVE && Phone.video && !Phone.peerCamera)
-                center("Kamera ist aus", W / 2, 300, font(11, false), DIM);
         }
-        center(fit(Phone.name(Phone.peer), 200, font(21, true)), W / 2, 82, font(21, true), Color.WHITE);
+        int size = group ? 15 : 21;
+        center(fit(Phone.callTitle(), 210, font(size, true)), W / 2, group ? 72 : 82, font(size, true), Color.WHITE);
         long seconds = (System.currentTimeMillis() - Phone.since) / 1000;
         center(switch (s) {
             case OUTGOING -> "Klingelt …";
             case RINGING -> Phone.video ? "Eingehender Videoanruf" : "Eingehender Anruf";
-            case ACTIVE -> clock(seconds) + (Phone.peerMuted ? " · stummgeschaltet" : "");
+            case ACTIVE -> clock(seconds) + (!group && one.muted() ? " · stummgeschaltet" : "");
             case ENDED -> switch (Phone.endReason) {
                 case "busy" -> "Besetzt";
                 case "offline" -> "Nicht erreichbar";
@@ -267,7 +347,7 @@ final class PhoneUi {
                 default -> "Anruf beendet";
             };
             case NONE -> "";
-        }, W / 2, 101, font(12, false), new Color(0xd5dae4));
+        }, W / 2, group ? 88 : 101, font(12, false), new Color(0xd5dae4));
 
         if (s == CallState.RINGING) {
             button('p', W / 2.0 + 58, H - 105, 29, GREEN, Color.WHITE, Phone::accept);
@@ -275,7 +355,7 @@ final class PhoneUi {
             center("Annehmen [" + BlockphoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(10, false), TEXT);
             center("Ablehnen [" + BlockphoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(10, false), TEXT);
         } else if (s == CallState.ACTIVE || s == CallState.OUTGOING) {
-            if (s == CallState.ACTIVE && Phone.video && Phone.camera && PhoneCamera.preview != null) {
+            if (s == CallState.ACTIVE && !group && Phone.camera && PhoneCamera.preview != null) {
                 Shape old = g.getClip();
                 g.clip(new RoundRectangle2D.Double(R - 68, 116, 68, 110, 20, 20));
                 cover(PhoneCamera.preview, R - 68, 116, 68, 110, Phone.frontCamera);
@@ -287,20 +367,47 @@ final class PhoneUi {
                 Phone.sendState();
             });
             control(1, 0, 'k', "Lautsprecher", Phone.speaker, () -> Phone.speaker = !Phone.speaker);
-            control(2, 0, 'v', "Kamera", Phone.video && Phone.camera, () -> {
-                if (!Phone.video) return;
+            control(2, 0, 'v', "Kamera", Phone.camera, () -> {
                 Phone.camera = !Phone.camera;
                 Phone.sendState();
             });
-            control(0, 1, 'f', "Drehen", false, () -> Phone.frontCamera = !Phone.frontCamera);
-            control(1, 1, 'm', "Nachricht", false, () -> Phone.chat(Phone.peer));
-            button('e', cx(2), H - 85, 21, RED, Color.WHITE, Phone::hangup);
-            center("Auflegen", cx(2), H - 53, font(9, false), TEXT);
+            control(3, 0, 'f', "Drehen", false, () -> Phone.frontCamera = !Phone.frontCamera);
+            control(0, 1, 'm', "Nachricht", false, () -> {
+                if (Phone.group() || !Phone.contacts.containsKey(one.id())) Phone.go(Page.CHATS);
+                else Phone.chat(one.id());
+            });
+            control(1, 1, '+', "Dazuholen", false, () -> Phone.go(Page.PICK));
+            button('e', cx(3), H - 85, 21, RED, Color.WHITE, Phone::hangup);
+            center("Auflegen", cx(3), H - 53, font(9, false), TEXT);
+        }
+    }
+
+    /** Kacheln für alle Teilnehmer, die eigene zuletzt. */
+    private static void tiles() {
+        int n = Phone.members.size() + 1, cols = n <= 2 ? 1 : 2, rows = (n + cols - 1) / cols;
+        double top = 100, w = (W - 24.0 - (cols - 1) * 6) / cols, h = (H - 185 - top - (rows - 1) * 6) / rows;
+        for (int i = 0; i < n; i++) {
+            Member m = i < n - 1 ? Phone.members.get(i) : null;
+            double x = 12 + i % cols * (w + 6), y = top + i / cols * (h + 6);
+            BufferedImage img = m == null ? PhoneCamera.preview : Phone.frames.get(m.slot());
+            Shape old = g.getClip();
+            g.clip(new RoundRectangle2D.Double(x, y, w, h, 20, 20));
+            round(x, y, w, h, 0, CARD);
+            if (img != null) cover(img, x, y, w, h, m == null && Phone.frontCamera);
+            else avatar(m == null ? Phone.me : m.id(), x + w / 2, y + h / 2 - 4, Math.min(24, h / 4));
+            String label = m == null ? "Du" : m.ringing() ? m.name() + " · klingelt" : m.name();
+            boolean muted = m == null ? Phone.muted : m.muted();
+            Font f = font(9, true);
+            label = fit(label, (int) w - (muted ? 34 : 20), f);
+            round(x + 5, y + h - 19, g.getFontMetrics(f).stringWidth(label) + (muted ? 26 : 12), 14, 7, new Color(0, 0, 0, 140));
+            text(label, x + 11, y + h - 9, f, Color.WHITE);
+            if (muted) icon('M', x + 21 + g.getFontMetrics(f).stringWidth(label), y + h - 12, 10, Color.WHITE);
+            g.setClip(old);
         }
     }
 
     private static int cx(int col) {
-        return W / 2 + (col - 1) * 72;
+        return (int) (W / 2 + (col - 1.5) * 58);
     }
 
     private static void control(int col, int row, char icon, String label, boolean on, Runnable r) {
@@ -336,9 +443,9 @@ final class PhoneUi {
 
     // Bausteine
 
-    private static List<Contact> others() {
+    private static List<Contact> friendList() {
         List<Contact> l = new ArrayList<>(Phone.contacts.values());
-        l.removeIf(c -> c.id().equals(Phone.me));
+        l.removeIf(c -> !c.friend());
         l.sort(Comparator.comparing((Contact c) -> !c.online()).thenComparing(c -> c.name().toLowerCase(Locale.ROOT)));
         return l;
     }
@@ -389,7 +496,7 @@ final class PhoneUi {
             return;
         }
         round(x - r, y - r, 2 * r, 2 * r, r * 0.3, Color.getHSBColor((id.hashCode() & 0xff) / 255f, 0.45f, 0.62f));
-        String n = Phone.name(id);
+        String n = id.equals(Phone.me) ? "Du" : Phone.members.stream().filter(m -> m.id().equals(id)).map(Member::name).findFirst().orElseGet(() -> Phone.name(id));
         center(n.substring(0, 1).toUpperCase(Locale.ROOT), x, y + r * 0.36, font((int) r, true), Color.WHITE);
     }
 
@@ -426,6 +533,27 @@ final class PhoneUi {
             case 'l' -> {
                 g.draw(new RoundRectangle2D.Double(-6, -11, 12, 22, 5, 5));
                 g.draw(new Line2D.Double(-1, 7, 1, 7));
+            }
+            case '+' -> {
+                g.draw(new Line2D.Double(-8, 0, 8, 0));
+                g.draw(new Line2D.Double(0, -8, 0, 8));
+            }
+            case 'x' -> {
+                g.draw(new Line2D.Double(-6, -6, 6, 6));
+                g.draw(new Line2D.Double(-6, 6, 6, -6));
+            }
+            case 'h' -> {
+                g.draw(new Line2D.Double(-7, 0, -2, 6));
+                g.draw(new Line2D.Double(-2, 6, 8, -6));
+            }
+            case 'u', 'g' -> {
+                double dx = c == 'g' ? -4 : 0;
+                g.fill(new Ellipse2D.Double(-5 + dx, -10, 10, 10));
+                g.fill(new Arc2D.Double(-9 + dx, 2, 18, 18, 0, 180, Arc2D.PIE));
+                if (c == 'g') {
+                    g.fill(new Ellipse2D.Double(3, -7, 8, 8));
+                    g.fill(new Arc2D.Double(5, 3, 9, 15, 0, 180, Arc2D.PIE));
+                }
             }
             case 's' -> g.fill(poly(-9, -9, 11, 0, -9, 9, -5, 0));
             case 'f' -> {

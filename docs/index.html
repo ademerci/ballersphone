@@ -20,59 +20,84 @@
   <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></symbol>
   <symbol id="flip" viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a5 5 0 0 1 4.6 7l1.5 1.5A7 7 0 0 0 12 5zm0 12a5 5 0 0 1-4.6-7L5.9 8.5A7 7 0 0 0 12 19v4l5-5-5-5z"/></symbol>
   <symbol id="send" viewBox="0 0 24 24"><path d="M3 20.5 21.5 12 3 3.5V10l12 2-12 2z"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M10.5 4h3v6.5h6.5v3h-6.5V20h-3v-6.5H4v-3h6.5z"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6.5 4.5 5.5 5.5 5.5-5.5 2 2-5.5 5.5 5.5 5.5-2 2-5.5-5.5-5.5 5.5-2-2 5.5-5.5-5.5-5.5z"/></symbol>
+  <symbol id="people" viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 20a7.5 7.5 0 0 1 15 0zm17 0h4a5.5 5.5 0 0 0-6.5-6.9A9 9 0 0 1 18.5 20z"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 5L19.5 7" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
+  <symbol id="person" viewBox="0 0 24 24"><path d="M12 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM3.5 21.5a8.5 8.5 0 0 1 17 0z"/></symbol>
+  <symbol id="device" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm.5 2.5v13h7v-13zm2 15v1h3v-1z"/></symbol>
+  <symbol id="micoff" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/><path d="M4 3 20 21" stroke="#464e5e" stroke-width="5"/><path d="M4 3 20 21" stroke="currentColor" stroke-width="2"/></symbol>
   <symbol id="back" viewBox="0 0 24 24"><path d="m15.5 4-8 8 8 8 1.5-1.5L10.5 12 17 5.5z"/></symbol>
 </svg>
 
 <main id="pair" class="view">
-  <h1>Smartphone koppeln</h1>
-  <p>Tippe im Spiel <b>/phone</b> ein oder öffne auf dem Handy im Spiel „Koppeln“. Dort steht dein Code.</p>
+  <header><h1>Smartphone koppeln</h1></header>
   <form id="pairForm">
-    <label>Serveradresse <input id="address" placeholder="wss://phone.example.org" autocapitalize="off" spellcheck="false" required></label>
-    <label>Code <input id="code" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required></label>
-    <button class="primary">Koppeln</button>
+    <p>Drück im Spiel H und öffne auf dem Handy „Koppeln“. Gib den Code von dort hier ein.</p>
+    <input id="code" aria-label="Code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required>
+    <button class="pill">Koppeln</button>
+    <details id="own"><summary>Eigenes Relay</summary><input id="address" class="field" aria-label="Relay-Adresse" placeholder="wss://blockphone.example.workers.dev" autocapitalize="off" spellcheck="false" required></details>
   </form>
 </main>
 
-<main id="lists" class="view" hidden>
-  <header><h1 id="listTitle"></h1><button id="unpair" class="link">Trennen</button></header>
-  <ul id="list"></ul>
-  <nav>
-    <button data-tab="chats"><svg><use href="#msg"/></svg>Nachrichten</button>
-    <button data-tab="calls"><svg><use href="#phone"/></svg>Telefon</button>
-  </nav>
+<main id="home" class="view" hidden>
+  <time id="clock"></time><p id="date"></p>
+  <div id="dock">
+    <button id="openCalls" class="app"><span><svg><use href="#phone"/></svg><em hidden></em></span>Telefon</button>
+    <button id="openChats" class="app"><span><svg><use href="#msg"/></svg><em hidden></em></span>Nachrichten</button>
+    <button id="openFriends" class="app"><span><svg><use href="#person"/></svg><em hidden></em></span>Freunde</button>
+    <button id="unpair" class="app"><span><svg><use href="#device"/></svg><em hidden></em></span>Trennen</button>
+  </div>
+</main>
+
+<main id="calls" class="view" hidden>
+  <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1>Telefon</h1><button id="group" class="rnd " aria-label="Gruppenanruf"><svg><use href="#people"/></svg></button></header>
+  <ul id="callList"></ul>
+</main>
+
+<main id="chats" class="view" hidden>
+  <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1>Nachrichten</h1></header>
+  <ul id="chatList"></ul>
+</main>
+
+<main id="friends" class="view" hidden>
+  <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1>Freunde</h1></header>
+  <form id="addForm" class="bar"><input id="friend" class="field" maxlength="16" pattern="\w{1,16}" placeholder="Minecraft-Name" aria-label="Minecraft-Name" autocapitalize="off" autocomplete="off" spellcheck="false" required><button id="add" class="rnd blue" aria-label="Freund hinzufügen"><svg><use href="#plus"/></svg></button></form>
+  <ul id="friendList"></ul>
+</main>
+
+<main id="pick" class="view" hidden>
+  <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1 id="pickName"></h1></header>
+  <ul id="pickList"></ul>
+  <div class="bar"><button id="pickCall" class="pill"></button><button id="pickVideo" class="pill"></button></div>
 </main>
 
 <main id="chat" class="view" hidden>
-  <header>
-    <button id="chatBack" class="icon" aria-label="Zurück"><svg><use href="#back"/></svg></button>
-    <h1 id="chatName"></h1>
-    <button id="chatCall" class="icon" aria-label="Anrufen"><svg><use href="#phone"/></svg></button>
-    <button id="chatVideo" class="icon" aria-label="Videoanruf"><svg><use href="#video"/></svg></button>
-  </header>
+  <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1 id="chatName"></h1><button id="chatCall" class="rnd " aria-label="Anrufen"><svg><use href="#phone"/></svg></button><button id="chatVideo" class="rnd " aria-label="Videoanruf"><svg><use href="#video"/></svg></button></header>
   <ol id="bubbles"></ol>
-  <form id="sendForm"><input id="text" maxlength="500" placeholder="Nachricht" aria-label="Nachricht" autocomplete="off" enterkeyhint="send"><button class="round" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
+  <form id="sendForm" class="bar"><input id="text" class="field" maxlength="500" placeholder="Nachricht" aria-label="Nachricht" autocomplete="off" enterkeyhint="send"><button id="send-b" class="rnd blue" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
 </main>
 
 <main id="call" class="view" hidden>
-  <canvas id="remote" width="240" height="480" hidden></canvas>
-  <video id="local" playsinline muted autoplay hidden></video>
-  <div class="who"><h1 id="callName"></h1><p id="callState" role="status"></p><div id="callFace"></div></div>
-  <div id="ringing" class="controls two">
-    <button id="decline" class="ctl red"><span><svg class="down"><use href="#phone"/></svg></span>Ablehnen</button>
+  <div id="tiles"><video id="local" playsinline muted autoplay hidden></video></div>
+  <div class="who"><h1 id="callName"></h1><p id="callState" role="status"></p></div>
+  <div id="ringing" class="controls">
+    <button id="decline" class="ctl red"><span><svg><use href="#phone"/></svg></span>Ablehnen</button>
     <button id="accept" class="ctl green"><span><svg><use href="#phone"/></svg></span>Annehmen</button>
   </div>
   <div id="active" class="controls">
-    <button id="mic-b" class="ctl"><span><svg><use href="#mic"/></svg></span>Mikro</button>
-    <button id="speaker-b" class="ctl"><span><svg><use href="#speaker"/></svg></span>Lautsprecher</button>
-    <button id="camera-b" class="ctl"><span><svg><use href="#video"/></svg></span>Kamera</button>
-    <button id="flip-b" class="ctl"><span><svg><use href="#flip"/></svg></span>Drehen</button>
-    <button id="msg-b" class="ctl"><span><svg><use href="#msg"/></svg></span>Nachricht</button>
-    <button id="hangup" class="ctl red"><span><svg class="down"><use href="#phone"/></svg></span>Auflegen</button>
+    <button id="mic-b" class="ctl "><span><svg><use href="#mic"/></svg></span>Mikro</button>
+    <button id="speaker-b" class="ctl "><span><svg><use href="#speaker"/></svg></span>Lautsprecher</button>
+    <button id="camera-b" class="ctl "><span><svg><use href="#video"/></svg></span>Kamera</button>
+    <button id="flip-b" class="ctl "><span><svg><use href="#flip"/></svg></span>Drehen</button>
+    <button id="msg-b" class="ctl "><span><svg><use href="#msg"/></svg></span>Nachricht</button>
+    <button id="add-b" class="ctl "><span><svg><use href="#plus"/></svg></span>Dazuholen</button>
+    <button id="hangup" class="ctl red"><span><svg><use href="#phone"/></svg></span>Auflegen</button>
   </div>
 </main>
 
 <button id="returnCall" hidden></button>
-<div id="toast" role="alert" hidden></div>
+<div id="toast" role="alert" hidden><b></b><span></span></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

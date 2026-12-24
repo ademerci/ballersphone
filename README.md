@@ -1,52 +1,54 @@
 # Blockphone
 
-3D-Handy für Minecraft 26.2 mit Chat, Anrufen und Videoanrufen, serverweit und auch vom echten Smartphone.
+3D-Handy für Minecraft 26.2 mit Chat, Anrufen, Videoanrufen und Gruppenanrufen (bis 8 Personen). Es funktioniert
+auf jedem Minecraft-Server und vom echten Smartphone aus: Die Mod verbindet sich direkt mit einem Relay bei
+Cloudflare. Auf dem Minecraft-Server muss nichts installiert sein.
 
-| Teil | Datei | Wohin |
+| Teil | Ordner | Wo es läuft |
 |---|---|---|
-| Mod | `dist/blockphone-mod-0.1.0.jar` | bei jedem Spieler in `mods`, zusammen mit Fabric API |
-| Plugin | `dist/blockphone-paper-0.1.0.jar` | auf dem Paper-Server in `plugins` |
-| Web-App | `docs/` | GitHub Pages |
+| Mod | `mod/` | bei jedem Spieler in `mods`, zusammen mit Fabric API |
+| Relay | `relay/` | einmal bei Cloudflare, kostenloser Tarif genügt |
+| Web-App | `docs/` | GitHub Pages: https://ademerci.github.io/blockphone/ |
 
 Tasten: **H** Handy öffnen, **J** annehmen, **N** ablehnen oder auflegen (änderbar unter Steuerung).
 
-## 1. Nur im Spiel
+## Eigenes Relay einrichten (nicht nötig, eins ist schon eingetragen)
 
-Plugin auf den Server legen, neu starten, Mod installieren. Es ist kein weiterer Port nötig.
+Du brauchst ein kostenloses Cloudflare-Konto und Node.js.
 
-## 2. Mit Smartphone
+    cd relay
+    npm install
+    npx wrangler login
+    npm run deploy
 
-**Web-App:** liegt fertig unter https://ademerci.github.io/blockphone/. Für eine eigene Kopie das Repository
-forken und unter *Settings → Pages* „Deploy from a branch“, Branch `main`, Ordner `/docs` wählen.
+Am Ende steht eine Adresse wie `https://blockphone.deinname.workers.dev`. Trage sie mit `wss://` statt `https://` ein:
 
-**Adresse für den Server:** GitHub Pages liefert nur die Seite aus. Das Smartphone muss zusätzlich
-deinen Paper-Server über `wss://` erreichen. Das Plugin lauscht dafür auf `127.0.0.1:8790`, davor
-gehört eine verschlüsselte Verbindung:
+- in `mod/src/main/resources/blockphone-relay.txt`, danach die Mod neu bauen
+- in `docs/app.js` bei `RELAY`
 
-- *Ausprobieren:* `cloudflared tunnel --url http://127.0.0.1:8790` auf dem Serverrechner. Kostenlos und
-  ohne Konto, die Adresse ändert sich aber bei jedem Start.
-- *Dauerhaft:* kostenloser Name bei DuckDNS, Ports 80 und 443 freigeben und Caddy mit dieser Datei:
+Zum Ausprobieren ohne Neubau geht auch die Datei `config/blockphone-relay.txt` im Minecraft-Ordner und in der Web-App
+„Eigenes Relay“. Alle, die miteinander telefonieren, müssen dasselbe Relay nutzen.
 
-      deinname.duckdns.org {
-          reverse_proxy 127.0.0.1:8790
-      }
+## Benutzen
 
-Bei gemieteten Servern ohne eigenen Zugriff auf den Rechner geht beides meist nicht.
-
-In `plugins/Blockphone/config.yml` eintragen und den Server neu starten:
-
-    address: wss://deinname.duckdns.org
-
-Dann im Spiel `/phone` eingeben und den Link auf dem Smartphone öffnen, oder Code und Adresse eintippen.
+1. Handy öffnen, „Freunde“, Minecraft-Namen eingeben. Der andere muss die Mod schon einmal benutzt haben und die
+   Anfrage annehmen.
+2. „Telefon“: anrufen, oder oben rechts mehrere Freunde für einen Gruppenanruf auswählen. Im Gespräch holt
+   „Dazuholen“ weitere dazu.
+3. „Koppeln“ zeigt einen Code für die Web-App auf dem Smartphone.
 
 ## Gut zu wissen
 
+- Man braucht einen gekauften Minecraft-Account. Das Relay prüft ihn über Mojangs Signaturen; das Zugangstoken
+  verlässt den Rechner nie.
 - Das Smartphone klingelt nur, solange die Seite offen ist.
-- Nachrichten und Anruflisten liegen unverschlüsselt in `plugins/Blockphone/data.json`. Ton und Bild werden
-  nicht gespeichert, laufen aber über den Server; der Betreiber könnte sie technisch mitlesen.
-- Ein Videoanruf braucht je Richtung ungefähr 1 bis 3 Mbit/s auf der Leitung des Servers.
+- Kontakte, Nachrichten und Anruflisten liegen im Relay. Ton und Bild werden nicht gespeichert, laufen aber
+  hindurch; wer das Relay betreibt, könnte sie technisch mitlesen.
+- Cloudflares kostenloser Tarif erlaubt 100.000 Anfragen am Tag. Ist er aufgebraucht, geht es erst am nächsten Tag weiter.
+- Tauscht Mojang seine Schlüssel aus, schlägt die Anmeldung fehl. Dann `relay/src/keys.js` erneuern und neu veröffentlichen.
 
 ## Bauen und testen
 
     sh g.sh build                      # Java 25 und Gradle liegen in .tools
-    sh g.sh :mod:runClientGameTest     # spielt alles in einem echten Minecraft durch
+    sh g.sh :mod:runClientGameTest     # spielt alles in einem echten Minecraft gegen das Relay durch
+    cd relay && npm test               # Relay allein, in Cloudflares Laufzeit
