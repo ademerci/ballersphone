@@ -21,7 +21,7 @@ function validAddress(a) {
 
 function connect(login) {
   wanted = true;
-  const s = ws = new WebSocket(store.get("address"));
+  const s = ws = new WebSocket(store.get("relay") || RELAY);
   s.binaryType = "arraybuffer";
   s.onopen = () => sendJson(login ?? { token: store.get("token") });
   s.onmessage = ({ data }) => {
@@ -505,7 +505,7 @@ $("pairForm").onsubmit = e => {
   e.preventDefault();
   const a = $("address").value.trim();
   if (!validAddress(a)) return toast("Die Relay-Adresse muss mit wss:// beginnen.");
-  store.set("address", a);
+  store.set("relay", a === RELAY ? "" : a); // nur ein eigenes merken, damit eine neue Standardadresse überall ankommt
   localStorage.removeItem("blockphone.token");
   connect({ code: $("code").value.replace(/\s/g, "") });
 };
@@ -568,7 +568,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && vi
 // Start: ein Link aus dem Spiel füllt das Formular vor, gekoppelt wird erst auf Tippen.
 const [linkAddress, linkCode] = decodeURIComponent(location.hash.slice(1)).split("|");
 if (location.hash) history.replaceState(null, "", location.pathname);
-$("address").value = linkAddress || store.get("address") || RELAY;
+$("address").value = linkAddress || store.get("relay") || RELAY;
 $("own").open = $("address").value !== RELAY || !RELAY;
 if (linkCode) $("code").value = linkCode;
 else if (store.get("token")) connect();
