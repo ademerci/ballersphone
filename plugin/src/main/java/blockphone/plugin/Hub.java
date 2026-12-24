@@ -342,6 +342,13 @@ public final class Hub {
         return e == c.fromEnd ? c.toEnd : e == c.toEnd ? c.fromEnd : null;
     }
 
+    /** Bei gleichem Namen zählt, wer zuletzt da war; null, wenn unbekannt. */
+    public synchronized String idOf(String name) {
+        String id = null;
+        for (var e : state.users.entrySet()) if (e.getValue().name.equalsIgnoreCase(name)) id = e.getKey();
+        return id;
+    }
+
     public synchronized String newCode(String user) {
         codes.values().removeIf(c -> c.user.equals(user));
         StringBuilder b = new StringBuilder();

@@ -126,7 +126,8 @@ class HubTest {
 
     @Test
     void codesWorkOnceExpireAndTokensAreNotStored() throws Exception {
-        String code = hub.newCode("a");
+        assertNull(hub.idOf("fremd"));
+        String code = hub.newCode(hub.idOf("A"));
         String token = hub.pair(code.toLowerCase());
         assertEquals("a", hub.userOf(token));
         assertNull(hub.pair(code));

@@ -109,9 +109,9 @@ public final class BlockphonePlugin extends JavaPlugin implements Listener, Plug
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player p)) {
             // Nur die Konsole darf Codes für andere ausstellen, sie hat ohnehin vollen Zugriff.
-            Player other = sender instanceof ConsoleCommandSender && args.length == 1 ? getServer().getPlayerExact(args[0]) : null;
-            sender.sendMessage(Component.text(other == null ? "In der Konsole: phone <Spieler, der online ist>"
-                    : "Code für " + other.getName() + ": " + hub.newCode(other.getUniqueId().toString())));
+            String id = sender instanceof ConsoleCommandSender && args.length == 1 ? hub.idOf(args[0]) : null;
+            sender.sendMessage(Component.text(id == null ? "In der Konsole: phone <Spieler, der schon einmal hier war>"
+                    : "Code für " + args[0] + ": " + hub.newCode(id)));
             return true;
         }
         know(p);
