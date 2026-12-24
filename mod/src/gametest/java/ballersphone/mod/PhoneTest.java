@@ -204,6 +204,21 @@ public final class PhoneTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> Phone.go(Phone.Page.HOME));
         ctx.waitTicks(20);
         ctx.takeScreenshot("20-startseite");
+        ctx.runOnClient(mc -> Media.selectMic("Altes Headset"));
+        click(20 + 59 + 26, PhoneUi.H - 104 - 88);
+        check(mc -> Phone.page == Phone.Page.MIC, "Mikrofon-Seite");
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("30-mikrofon-fehlt");
+        // Zweite Zeile: das erste angeschlossene Mikrofon, ohne eins das fehlende.
+        String second = ctx.computeOnClient(mc -> Media.mics.isEmpty() ? "Altes Headset" : Media.mics.getFirst());
+        click(120, PhoneUi.TOP + 44 + 66);
+        check(mc -> Media.micName.equals(second), "Mikrofon gewählt");
+        if (!Files.readString(Path.of("config", "ballersphone-mic.txt")).equals(second)) throw new AssertionError("Mikrofon nicht gespeichert");
+        ctx.takeScreenshot("31-mikrofon");
+        click(120, PhoneUi.TOP + 44 + 20);
+        check(mc -> Media.micName.isEmpty(), "Standard gewählt");
+        ctx.runOnClient(mc -> Phone.go(Phone.Page.HOME));
+        ctx.waitTicks(3);
         click(20 + 26, PhoneUi.H - 104 - 88);
         ctx.waitFor(mc -> Phone.page == Phone.Page.REELS && Reels.shown != null);
         click(PhoneUi.W - 25, PhoneUi.H - 218);

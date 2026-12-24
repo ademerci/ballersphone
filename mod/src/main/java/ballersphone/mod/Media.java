@@ -1,5 +1,6 @@
 package ballersphone.mod;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import org.slf4j.LoggerFactory;
 
@@ -11,8 +12,8 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.Map;
+import java.nio.file.*;
+import java.util.*;
 import java.util.concurrent.*;
 
 /** Mikrofon, Lautsprecher und JPEG-Bilder. Das Mikrofon ist nur im Gespräch oder bei einer Reel-Aufnahme und ohne Stummschaltung offen. */
@@ -25,7 +26,53 @@ final class Media {
     private static volatile Thread mixer;
     private static final Map<Integer, Voice> VOICES = new HashMap<>();
 
+    private static final Path MIC_FILE = FabricLoader.getInstance().getConfigDir().resolve("ballersphone-mic.txt");
+    private static final DataLine.Info MIC_LINE = new DataLine.Info(TargetDataLine.class, FORMAT);
+    /** Gewähltes Mikrofon, leer für das Standardgerät von Windows. */
+    static volatile String micName = "";
+    static List<String> mics = List.of();
+
+    static {
+        try {
+            if (Files.exists(MIC_FILE)) micName = Files.readString(MIC_FILE); // ohne strip: Windows kürzt Namen, auch mit Leerzeichen am Ende
+        } catch (IOException e) {
+            LoggerFactory.getLogger("ballersphone").warn("Mikrofon-Auswahl nicht lesbar", e);
+        }
+    }
+
     private Media() {}
+
+    /** Sucht die Mikrofone neben dem Spiel her, damit nichts ruckelt. */
+    static void findMics() {
+        Thread t = new Thread(() -> {
+            // "Primärer Soundaufnahmetreiber" ist nur ein anderer Name für das Standardgerät.
+            List<String> found = Arrays.stream(AudioSystem.getMixerInfo()).filter(m -> AudioSystem.getMixer(m).isLineSupported(MIC_LINE))
+                    .map(Mixer.Info::getName).filter(n -> !n.startsWith("Prim")).distinct().toList();
+            Minecraft.getInstance().execute(() -> {
+                mics = found;
+                Phone.dirty = true;
+            });
+        }, "ballersphone-mics");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    static void selectMic(String name) {
+        micName = name;
+        try {
+            Files.writeString(MIC_FILE, name);
+        } catch (IOException e) {
+            LoggerFactory.getLogger("ballersphone").warn("Mikrofon-Auswahl nicht gespeichert", e);
+        }
+        microphone();
+    }
+
+    /** Das gewählte Mikrofon; ist es nicht angeschlossen, das Standardgerät. */
+    private static TargetDataLine micLine() throws LineUnavailableException {
+        for (Mixer.Info m : AudioSystem.getMixerInfo())
+            if (m.getName().equals(micName) && AudioSystem.getMixer(m).isLineSupported(MIC_LINE)) return AudioSystem.getTargetDataLine(FORMAT, m);
+        return AudioSystem.getTargetDataLine(FORMAT);
+    }
 
     private static ExecutorService worker(String name, int queue) {
         return new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue), r -> {
@@ -63,7 +110,7 @@ final class Media {
 
     private static void record() {
         Minecraft mc = Minecraft.getInstance();
-        try (TargetDataLine line = AudioSystem.getTargetDataLine(FORMAT)) {
+        try (TargetDataLine line = micLine()) {
             line.open(FORMAT, CHUNK * 4);
             line.start();
             byte[] pcm = new byte[CHUNK * 2];

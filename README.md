@@ -4,6 +4,16 @@
 auf jedem Minecraft-Server und vom echten Smartphone aus: Die Mod verbindet sich direkt mit einem Relay bei
 Cloudflare. Auf dem Minecraft-Server muss nichts installiert sein.
 
+![Selfie-Aufnahme für ein Reel, das Schwert bleibt in der Haupthand](bilder/spiel.png)
+
+![Startseite, Chat, Telefon und Reels](bilder/handy.png)
+
+## Installieren
+
+1. [Mod herunterladen](https://github.com/ademerci/ballersphone/releases/latest) (die `.jar`-Datei) und zusammen mit der
+   [Fabric API](https://modrinth.com/mod/fabric-api) in den `mods`-Ordner von Minecraft 26.2 mit Fabric legen.
+2. In eine Welt oder auf einen Server gehen und **H** drücken.
+
 | Teil | Ordner | Wo es läuft |
 |---|---|---|
 | Mod | `mod/` | bei jedem Spieler in `mods`, zusammen mit Fabric API |
@@ -39,6 +49,7 @@ Zum Ausprobieren ohne Neubau geht auch die Datei `config/ballersphone-relay.txt`
 4. „Reels“: mit + bis zu 15 Sekunden aufnehmen (das Handy darf dabei zu sein, **N** beendet) und posten. Deine Freunde
    sehen sie im Spiel und in der Web-App, können liken und kommentieren. Aufnehmen geht nur im Spiel. Jeder behält seine
    20 neuesten Reels.
+5. „Mikrofon“: das Mikrofon für Anrufe und Reels auswählen, auch mitten im Gespräch.
 
 ## Gut zu wissen
 

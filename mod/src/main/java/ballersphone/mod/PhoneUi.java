@@ -78,6 +78,7 @@ final class PhoneUi {
             case REELS -> reels();
             case COMMENTS -> comments();
             case RECORD -> record();
+            case MIC -> microphones();
         }
         g.setClip(glass);
         if (Phone.inCall() && Phone.page != Page.CALL) {
@@ -112,6 +113,7 @@ final class PhoneUi {
         app(2, "Freunde", new Color(0xe08a3c), 'u', requests, Page.FRIENDS);
         app(3, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
         app(4, "Reels", new Color(0x14161d), 'r', 0, Page.REELS);
+        app(5, "Mikrofon", new Color(0xd0557f), 'a', 0, Page.MIC);
     }
 
     private static void app(int i, String label, Color c, char icon, long badge, Page p) {
@@ -124,6 +126,24 @@ final class PhoneUi {
             center("" + Math.min(badge, 99), x + 49, y + 7, font(10, true), Color.WHITE);
         }
         hit(x - 3, y - 6, 58, 80, () -> Phone.go(p));
+    }
+
+    private static void microphones() {
+        title("Mikrofon", null);
+        List<String> names = new ArrayList<>(Media.mics);
+        names.addFirst("");
+        if (!names.contains(Media.micName)) names.add(Media.micName);
+        double y = list(names.size() * 46);
+        for (String n : names) {
+            boolean on = n.equals(Media.micName);
+            text(fit(n.isEmpty() ? "Standard" : n, 200, font(13, true)), L, y + 18, font(13, true), TEXT);
+            text(n.isEmpty() ? "das in Windows eingestellte" : Media.mics.contains(n) ? "angeschlossen" : "nicht gefunden, Standard wird benutzt",
+                    L, y + 32, font(10, false), DIM);
+            circle(R - 12, y + 20, 10, on ? BLUE : CARD);
+            if (on) icon('h', R - 12, y + 20, 13, Color.WHITE);
+            hit(L, y, R - L, 44, () -> Media.selectMic(n));
+            y += 46;
+        }
     }
 
     private static void reels() {

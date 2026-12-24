@@ -32,7 +32,7 @@ public final class Phone {
 
     record Banner(String title, String text, String peer, long until) {}
 
-    enum Page { HOME, CALLS, CHATS, CHAT, FRIENDS, PICK, LINK, CALL, RECENTS, REELS, COMMENTS, RECORD }
+    enum Page { HOME, CALLS, CHATS, CHAT, FRIENDS, PICK, LINK, CALL, RECENTS, REELS, COMMENTS, RECORD, MIC }
 
     enum CallState { NONE, OUTGOING, RINGING, ACTIVE, ENDED }
 
@@ -246,6 +246,7 @@ public final class Phone {
         if (p == Page.PICK) picked.clear();
         if (p == Page.REELS && from != Page.COMMENTS) Reels.open();
         if (p == Page.RECORD) Reels.camera();
+        if (p == Page.MIC) Media.findMics();
         if (p == Page.LINK) {
             linkCode = "";
             Net.send("link");
