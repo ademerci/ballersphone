@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src wss: ws://localhost:* ws://127.0.0.1:*; img-src 'self' https://textures.minecraft.net; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#12151c">
+<meta name="theme-color" content="#1a1d40">
 <title>BallersPhone</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -26,7 +26,7 @@
   <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 5L19.5 7" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
   <symbol id="person" viewBox="0 0 24 24"><path d="M12 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM3.5 21.5a8.5 8.5 0 0 1 17 0z"/></symbol>
   <symbol id="device" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm.5 2.5v13h7v-13zm2 15v1h3v-1z"/></symbol>
-  <symbol id="micoff" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/><path d="M4 3 20 21" stroke="#464e5e" stroke-width="5"/><path d="M4 3 20 21" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="micoff" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/><path d="M4 3 20 21" stroke="#14163a" stroke-width="5"/><path d="M4 3 20 21" stroke="currentColor" stroke-width="2"/></symbol>
   <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C-3 11 3 1.5 12 7c9-5.5 15 4 0 14z"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
   <symbol id="reelsIcon" viewBox="0 0 24 24"><rect x="3" y="2" width="18" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M9.5 7.5v9l7-4.5z"/></symbol>
@@ -44,6 +44,8 @@
 </main>
 
 <main id="home" class="view" hidden>
+  <!-- Startbild wie SCENE in PhoneUi.java: Himmel in Streifen, eckige Sonne, Hügel aus Blöcken. -->
+  <svg viewBox="0 0 270 560" preserveAspectRatio="xMidYMin slice" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="150" width="270" height="40" fill="#2a2260"/><rect x="0" y="190" width="270" height="35" fill="#47297a"/><rect x="0" y="225" width="270" height="30" fill="#74307f"/><rect x="0" y="255" width="270" height="25" fill="#ad3c7c"/><rect x="0" y="280" width="270" height="20" fill="#e2566d"/><rect x="0" y="300" width="270" height="20" fill="#ff8a5c"/><rect x="0" y="320" width="270" height="20" fill="#ffbe55"/><rect x="188" y="70" width="3" height="3" fill="#fff7e3"/><rect x="238" y="50" width="3" height="3" fill="#fff7e3"/><rect x="226" y="128" width="3" height="3" fill="#fff7e3"/><rect x="60" y="176" width="3" height="3" fill="#fff7e3"/><rect x="22" y="196" width="3" height="3" fill="#fff7e3"/><rect x="120" y="190" width="3" height="3" fill="#fff7e3"/><rect x="166" y="256" width="64" height="64" fill="#fff0a8"/><rect x="0" y="306" width="50" height="34" fill="#5a2d74"/><rect x="50" y="296" width="40" height="44" fill="#5a2d74"/><rect x="90" y="312" width="60" height="28" fill="#5a2d74"/><rect x="150" y="322" width="50" height="18" fill="#5a2d74"/><rect x="200" y="304" width="70" height="36" fill="#5a2d74"/><rect x="0" y="330" width="30" height="2000" fill="#14163a"/><rect x="30" y="340" width="70" height="2000" fill="#14163a"/><rect x="100" y="326" width="40" height="2000" fill="#14163a"/><rect x="140" y="336" width="80" height="2000" fill="#14163a"/><rect x="220" y="328" width="50" height="2000" fill="#14163a"/></svg>
   <time id="clock"></time><p id="date"></p>
   <div id="dock">
     <button id="openCalls" class="app"><span><svg><use href="#phone"/></svg><em hidden></em></span>Telefon</button>
@@ -66,7 +68,7 @@
 
 <main id="friends" class="view" hidden>
   <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1>Freunde</h1></header>
-  <form id="addForm" class="bar"><input id="friend" class="field" maxlength="16" pattern="\w{1,16}" placeholder="Minecraft-Name" aria-label="Minecraft-Name" autocapitalize="off" autocomplete="off" spellcheck="false" required><button id="add" class="rnd blue" aria-label="Freund hinzufügen"><svg><use href="#plus"/></svg></button></form>
+  <form id="addForm" class="bar"><input id="friend" class="field" maxlength="16" pattern="\w{1,16}" placeholder="Minecraft-Name" aria-label="Minecraft-Name" autocapitalize="off" autocomplete="off" spellcheck="false" required><button id="add" class="rnd sun" aria-label="Freund hinzufügen"><svg><use href="#plus"/></svg></button></form>
   <ul id="friendList"></ul>
 </main>
 
@@ -86,7 +88,7 @@
 <main id="comments" class="view" hidden>
   <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1>Kommentare</h1></header>
   <ul id="commentList"></ul>
-  <form id="commentForm" class="bar"><input id="comment" class="field" maxlength="200" placeholder="Kommentar" aria-label="Kommentar" autocomplete="off" enterkeyhint="send"><button class="rnd blue" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
+  <form id="commentForm" class="bar"><input id="comment" class="field" maxlength="200" placeholder="Kommentar" aria-label="Kommentar" autocomplete="off" enterkeyhint="send"><button class="rnd sun" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
 </main>
 
 <main id="pick" class="view" hidden>
@@ -98,7 +100,7 @@
 <main id="chat" class="view" hidden>
   <header><button class="back" aria-label="Zurück"><svg><use href="#back"/></svg></button><h1 id="chatName"></h1><button id="chatCall" class="rnd " aria-label="Anrufen"><svg><use href="#phone"/></svg></button><button id="chatVideo" class="rnd " aria-label="Videoanruf"><svg><use href="#video"/></svg></button></header>
   <ol id="bubbles"></ol>
-  <form id="sendForm" class="bar"><input id="text" class="field" maxlength="500" placeholder="Nachricht" aria-label="Nachricht" autocomplete="off" enterkeyhint="send"><button id="send-b" class="rnd blue" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
+  <form id="sendForm" class="bar"><input id="text" class="field" maxlength="500" placeholder="Nachricht" aria-label="Nachricht" autocomplete="off" enterkeyhint="send"><button id="send-b" class="rnd sun" aria-label="Senden"><svg><use href="#send"/></svg></button></form>
 </main>
 
 <main id="call" class="view" hidden>

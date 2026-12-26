@@ -15,8 +15,22 @@ import java.util.List;
 final class PhoneUi {
     static final int W = 270, H = 560, SCALE = 2, PX_W = W * SCALE, PX_H = H * SCALE, RADIUS = 38;
     static final int BEZEL = 7, L = 22, R = W - 22, TOP = 48, BOTTOM = H - 34;
-    private static final Color BG = new Color(0x12151c), CARD = new Color(0x1e232e), TEXT = new Color(0xf2f4f8),
-            DIM = new Color(0x98a0b0), GREEN = new Color(0x35c46a), RED = new Color(0xe8505b), BLUE = new Color(0x3f7cf4);
+    // Nachthimmel, Sonne, Gras, Redstone: dieselben Werte stehen in docs/style.css.
+    private static final Color BG = new Color(0x1a1d40), CARD = new Color(0x2c3168), TEXT = new Color(0xfff7e3),
+            DIM = new Color(0xbcc0ea), GREEN = new Color(0x34d17a), RED = new Color(0xff5a5f), SUN = new Color(0xffd23f),
+            INK = new Color(0x14163a), GLASS = new Color(20, 22, 58, 215), OFF = new Color(0x6a6f9c);
+    /** Startbild aus Rechtecken {x, y, b, h, Farbe}; dieselbe Liste steht als SVG in docs/index.html. */
+    private static final int[][] SCENE = {
+            {0, 0, 270, 150, 0x1a1d40}, {0, 150, 270, 40, 0x2a2260}, {0, 190, 270, 35, 0x47297a}, {0, 225, 270, 30, 0x74307f},
+            {0, 255, 270, 25, 0xad3c7c}, {0, 280, 270, 20, 0xe2566d}, {0, 300, 270, 20, 0xff8a5c}, {0, 320, 270, 20, 0xffbe55},
+            {188, 70, 3, 3, 0xfff7e3}, {238, 50, 3, 3, 0xfff7e3}, {226, 128, 3, 3, 0xfff7e3}, {60, 176, 3, 3, 0xfff7e3},
+            {22, 196, 3, 3, 0xfff7e3}, {120, 190, 3, 3, 0xfff7e3},
+            {166, 256, 64, 64, 0xfff0a8},
+            {0, 306, 50, 34, 0x5a2d74}, {50, 296, 40, 44, 0x5a2d74}, {90, 312, 60, 28, 0x5a2d74}, {150, 322, 50, 18, 0x5a2d74},
+            {200, 304, 70, 36, 0x5a2d74},
+            {0, 330, 30, 230, 0x14163a}, {30, 340, 70, 220, 0x14163a}, {100, 326, 40, 234, 0x14163a}, {140, 336, 80, 224, 0x14163a},
+            {220, 328, 50, 232, 0x14163a}};
+    private static BufferedImage wallpaper;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm"), DAY = DateTimeFormatter.ofPattern("dd.MM.");
 
     private record Hit(double x, double y, double w, double h, Runnable action) {}
@@ -82,11 +96,11 @@ final class PhoneUi {
         }
         g.setClip(glass);
         if (Phone.inCall() && Phone.page != Page.CALL) {
-            round(L, 34, R - L, 20, 10, GREEN);
-            center(fit(Phone.callTitle(), 110, font(10, true)) + " · Zurück zum Anruf", W / 2, 48, font(10, true), Color.WHITE);
+            round(L, 34, R - L, 20, 5, GREEN);
+            center(fit(Phone.callTitle(), 110, font(11, true)) + " · Zurück zum Anruf", W / 2, 48, font(11, true), INK);
             hit(L, 32, R - L, 24, () -> Phone.go(Page.CALL));
         }
-        text(TIME.format(LocalTime.now()), 32, 27, font(11, true), TEXT);
+        text(TIME.format(LocalTime.now()), 32, 27, font(12, true), TEXT);
         round(W / 2 - 32, 13, 64, 18, 9, Color.BLACK);
         if (Phone.banner != null && Phone.open) banner();
         // Strich unten: zur Startseite; Symbol rechts: letzte Apps.
@@ -102,28 +116,41 @@ final class PhoneUi {
     }
 
     private static void home() {
-        g.setPaint(new GradientPaint(0, 0, new Color(0x2b4a6f), W, H, new Color(0x6d3f63)));
-        g.fillRect(0, 0, W, H);
-        center(TIME.format(LocalTime.now()), W / 2, 128, font(46, false), Color.WHITE);
-        center(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN).format(LocalDate.now()), W / 2, 152, font(12, false), Color.WHITE);
+        wallpaper();
+        text(TIME.format(LocalTime.now()), L, 114, font(56, true), TEXT);
+        text(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN).format(LocalDate.now()), L + 2, 137, font(13, true), TEXT);
         long unread = Phone.contacts.keySet().stream().filter(Phone::unread).count();
         app(0, "Telefon", GREEN, 'p', 0, Page.CALLS);
-        app(1, "Nachrichten", BLUE, 'm', unread, Page.CHATS);
+        app(1, "Nachrichten", SUN, 'm', unread, Page.CHATS);
         long requests = Phone.contacts.values().stream().filter(c -> c.status().equals("incoming")).count();
-        app(2, "Freunde", new Color(0xe08a3c), 'u', requests, Page.FRIENDS);
-        app(3, "Koppeln", new Color(0x8a5cf0), 'l', 0, Page.LINK);
-        app(4, "Reels", new Color(0x14161d), 'r', 0, Page.REELS);
-        app(5, "Mikrofon", new Color(0xd0557f), 'a', 0, Page.MIC);
+        app(2, "Freunde", new Color(0xff9a4d), 'u', requests, Page.FRIENDS);
+        app(3, "Koppeln", new Color(0xb48cff), 'l', 0, Page.LINK);
+        app(4, "Reels", new Color(0xff7aa8), 'r', 0, Page.REELS);
+        app(5, "Mikrofon", new Color(0x5fd8f0), 'a', 0, Page.MIC);
+    }
+
+    private static void wallpaper() {
+        if (wallpaper == null) {
+            wallpaper = new BufferedImage(PX_W, PX_H, BufferedImage.TYPE_INT_RGB);
+            Graphics2D w = wallpaper.createGraphics();
+            w.scale(SCALE, SCALE);
+            for (int[] r : SCENE) {
+                w.setColor(new Color(r[4]));
+                w.fillRect(r[0], r[1], r[2], r[3]);
+            }
+            w.dispose();
+        }
+        g.drawImage(wallpaper, 0, 0, W, H, null);
     }
 
     private static void app(int i, String label, Color c, char icon, long badge, Page p) {
         int x = 20 + i % 4 * 59, y = H - 130 - i / 4 * 88;
-        round(x, y, 52, 52, 14, c);
-        icon(icon, x + 26, y + 26, 24, Color.WHITE);
-        center(label, x + 26, y + 67, font(10, false), Color.WHITE);
+        key(x, y, 52, 52, 9, c);
+        icon(icon, x + 26, y + 26, 26, INK);
+        center(label, x + 26, y + 68, font(11, true), TEXT);
         if (badge > 0) {
-            circle(x + 49, y + 3, 9, RED);
-            center("" + Math.min(badge, 99), x + 49, y + 7, font(10, true), Color.WHITE);
+            round(x + 40, y - 6, 18, 18, 5, RED);
+            center("" + Math.min(badge, 99), x + 49, y + 7, font(11, true), Color.WHITE);
         }
         hit(x - 3, y - 6, 58, 80, () -> Phone.go(p));
     }
@@ -138,9 +165,9 @@ final class PhoneUi {
             boolean on = n.equals(Media.micName);
             text(fit(n.isEmpty() ? "Standard" : n, 200, font(13, true)), L, y + 18, font(13, true), TEXT);
             text(n.isEmpty() ? "das in Windows eingestellte" : Media.mics.contains(n) ? "angeschlossen" : "nicht gefunden, Standard wird benutzt",
-                    L, y + 32, font(10, false), DIM);
-            circle(R - 12, y + 20, 10, on ? BLUE : CARD);
-            if (on) icon('h', R - 12, y + 20, 13, Color.WHITE);
+                    L, y + 32, font(11, true), DIM);
+            round(R - 22, y + 10, 20, 20, 5, on ? SUN : CARD);
+            if (on) icon('h', R - 12, y + 20, 14, INK);
             hit(L, y, R - L, 44, () -> Media.selectMic(n));
             y += 46;
         }
@@ -155,8 +182,8 @@ final class PhoneUi {
             button('+', R - 15, TOP + 22, 14, CARD, Color.WHITE, () -> Phone.go(Page.RECORD));
             if (!Reels.loaded) return;
             center("Noch keine Reels", W / 2, H / 2 - 40, font(15, true), TEXT);
-            center("Hier siehst du deine und die deiner Freunde.", W / 2, H / 2 - 20, font(10, false), DIM);
-            pill("Reel aufnehmen", H / 2, BLUE, () -> Phone.go(Page.RECORD));
+            center("Hier siehst du deine und die deiner Freunde.", W / 2, H / 2 - 20, font(11, true), DIM);
+            pill("Reel aufnehmen", H / 2, SUN, () -> Phone.go(Page.RECORD));
             return;
         }
         if (Reels.shown != null) cover(Reels.shown, 0, 0, W, H, false);
@@ -165,17 +192,17 @@ final class PhoneUi {
         if (Reels.paused) icon('P', W / 2, H / 2, 60, new Color(255, 255, 255, 200));
         shade();
         title("Reels", null);
-        button('+', R - 15, TOP + 22, 14, new Color(0, 0, 0, 110), Color.WHITE, () -> Phone.go(Page.RECORD));
+        button('+', R - 15, TOP + 22, 14, GLASS, Color.WHITE, () -> Phone.go(Page.RECORD));
         side('H', H - 220, r.liked() ? RED : Color.WHITE, "" + r.likes(), Reels::like);
         side('m', H - 170, Color.WHITE, "" + r.comments(), Reels::openComments);
         if (r.by().id().equals(Phone.me))
             side('x', H - 120, Color.WHITE, Reels.deleting == r.id() ? "Löschen?" : "Löschen", Reels::delete);
-        List<String> lines = wrap(r.caption(), 175, font(11, false));
+        List<String> lines = wrap(r.caption(), 175, font(12, false));
         int n = Math.min(3, lines.size()), y = BOTTOM - 18 - n * 14;
         avatar(r.by().id(), L + 13, y - 10, 13);
         text(fit(r.by().id().equals(Phone.me) ? "Du" : r.by().name(), 110, font(13, true)), L + 33, y - 6, font(13, true), Color.WHITE);
-        for (int i = 0; i < n; i++) text(i == 2 && lines.size() > 3 ? fit(lines.get(i) + " ………", 175, font(11, false)) : lines.get(i), L, y + 20 + i * 14, font(11, false), Color.WHITE);
-        text(when(r.time()), L + 33, y + 5, font(9, false), new Color(0xd5dae4));
+        for (int i = 0; i < n; i++) text(i == 2 && lines.size() > 3 ? fit(lines.get(i) + " ………", 175, font(12, false)) : lines.get(i), L, y + 20 + i * 14, font(12, false), Color.WHITE);
+        text(when(r.time()), L + 33, y + 5, font(10, true), TEXT);
     }
 
     /** Dunkler Verlauf oben und unten, damit Schrift auf dem Bild lesbar bleibt. */
@@ -188,14 +215,14 @@ final class PhoneUi {
 
     private static void side(char icon, int y, Color c, String label, Runnable r) {
         icon(icon, R - 10, y, 24, c);
-        center(label, R - 10, y + 24, font(9, true), Color.WHITE);
+        center(label, R - 10, y + 24, font(10, true), Color.WHITE);
         hit(R - 34, y - 16, 48, 44, r);
     }
 
     private static void comments() {
         title("Kommentare", Page.REELS);
         double height = 0;
-        for (Reels.Comment c : Reels.comments) height += 30 + wrap(c.text(), 180, font(11, false)).size() * 14;
+        for (Reels.Comment c : Reels.comments) height += 30 + wrap(c.text(), 180, font(12, false)).size() * 14;
         Shape old = g.getClip();
         double y = list(height + 44);
         g.setClip(old);
@@ -203,19 +230,19 @@ final class PhoneUi {
         if (Reels.comments.isEmpty()) text("Schreib den ersten Kommentar.", L, y + 14, font(12, false), DIM);
         for (Reels.Comment c : Reels.comments) {
             avatar(c.by().id(), L + 13, y + 15, 13);
-            text(fit(c.by().id().equals(Phone.me) ? "Du" : c.by().name(), 130, font(11, true)), L + 34, y + 12, font(11, true), TEXT);
-            right(when(c.time()), R, y + 12, font(9, false), DIM);
-            for (String s : wrap(c.text(), 180, font(11, false))) text(s, L + 34, (y += 14) + 12, font(11, false), TEXT);
+            text(fit(c.by().id().equals(Phone.me) ? "Du" : c.by().name(), 130, font(12, true)), L + 34, y + 12, font(12, true), TEXT);
+            right(when(c.time()), R, y + 12, font(10, true), DIM);
+            for (String s : wrap(c.text(), 180, font(12, false))) text(s, L + 34, (y += 14) + 12, font(12, false), TEXT);
             y += 30;
         }
         g.setClip(old);
         input("Kommentar", BOTTOM - 31);
-        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::submit);
+        button('s', R - 14, BOTTOM - 17, 14, SUN, INK, Phone::submit);
     }
 
     /** Einzeiliges Eingabefeld, zeigt bei langem Text das Ende. */
     private static void input(String hint, double y) {
-        round(L, y, R - L - 36, 29, 14, CARD);
+        round(L, y, R - L - 36, 29, 7, CARD);
         List<String> lines = wrap(Phone.draft, 160, font(12, false));
         boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
         text(Phone.draft.isEmpty() ? hint : lines.getLast() + (blink ? "|" : ""), L + 12, y + 19, font(12, false), Phone.draft.isEmpty() ? DIM : TEXT);
@@ -231,8 +258,8 @@ final class PhoneUi {
         if (done) {
             title("Neues Reel", null);
             input("Beschreibung", BOTTOM - 84);
-            half("Verwerfen", L, 109, new Color(70, 78, 94, 230), Reels::discard);
-            half(Reels.posting ? "Wird gepostet …" : "Posten", L + 117, 109, BLUE, Phone::submit);
+            half("Verwerfen", L, 109, GLASS, Reels::discard);
+            half(Reels.posting ? "Wird gepostet …" : "Posten", L + 117, 109, SUN, Phone::submit);
             return;
         }
         if (running) {
@@ -240,15 +267,16 @@ final class PhoneUi {
             round(L, TOP + 6, R - L, 4, 2, new Color(255, 255, 255, 90));
             round(L, TOP + 6, (R - L) * part, 4, 2, RED);
             center(clock(Reels.recordedMs() / 1000), W / 2, TOP + 30, font(15, true), Color.WHITE);
-            center("Handy schließen und loslaufen,", W / 2, H - 150, font(10, false), Color.WHITE);
-            center("die Aufnahme läuft weiter.", W / 2, H - 137, font(10, false), Color.WHITE);
+            round(L + 14, H - 165, R - L - 28, 36, 6, GLASS);
+            center("Handy schließen und loslaufen,", W / 2, H - 150, font(11, true), Color.WHITE);
+            center("die Aufnahme läuft weiter.", W / 2, H - 137, font(11, true), Color.WHITE);
         } else {
             title("Aufnehmen", Page.REELS);
-            button(Phone.muted ? 'M' : 'a', W / 2.0 - 70, H - 90, 18, Phone.muted ? new Color(70, 78, 94, 210) : new Color(255, 255, 255, 230),
-                    Phone.muted ? Color.WHITE : BG, () -> Phone.muted = !Phone.muted);
-            center(Phone.muted ? "Mikro aus" : "Mikro an", W / 2 - 70, H - 60, font(9, false), TEXT);
-            button('f', W / 2.0 + 70, H - 90, 18, new Color(70, 78, 94, 210), Color.WHITE, () -> Phone.frontCamera = !Phone.frontCamera);
-            center("Drehen", W / 2 + 70, H - 60, font(9, false), TEXT);
+            button(Phone.muted ? 'M' : 'a', W / 2.0 - 70, H - 90, 18, Phone.muted ? GLASS : TEXT,
+                    Phone.muted ? Color.WHITE : INK, () -> Phone.muted = !Phone.muted);
+            center(Phone.muted ? "Mikro aus" : "Mikro an", W / 2 - 70, H - 60, font(10, true), TEXT);
+            button('f', W / 2.0 + 70, H - 90, 18, GLASS, Color.WHITE, () -> Phone.frontCamera = !Phone.frontCamera);
+            center("Drehen", W / 2 + 70, H - 60, font(10, true), TEXT);
         }
         circle(W / 2.0, H - 90, 30, Color.WHITE);
         circle(W / 2.0, H - 90, 27, Color.BLACK);
@@ -268,9 +296,9 @@ final class PhoneUi {
         }
         for (Contact c : people) {
             avatar(c.id(), L + 16, y + 20, 16);
-            circle(L + 28, y + 32, 4.5, c.online() ? GREEN : new Color(0x5a6070));
+            presence(L + 28, y + 32, c.online());
             text(fit(c.name(), 110, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
-            text(c.online() ? "online" : "offline", L + 42, y + 32, font(10, false), DIM);
+            text(c.online() ? "online" : "offline", L + 42, y + 32, font(11, true), DIM);
             button('p', R - 58, y + 20, 14, CARD, GREEN, () -> Phone.dial(List.of(c.id()), false));
             button('v', R - 18, y + 20, 14, CARD, GREEN, () -> Phone.dial(List.of(c.id()), true));
             y += 46;
@@ -282,8 +310,8 @@ final class PhoneUi {
             String who = String.join(", ", c.with().stream().map(Peer::name).toList());
             text(fit(who, 150, font(13, true)), L, y + 12, font(13, true), missed && !outgoing ? RED : TEXT);
             String what = (outgoing ? "Ausgehend" : missed ? "Verpasst" : "Eingehend") + (c.video() ? " · Video" : "");
-            text(missed ? what : what + " · " + clock(c.seconds()), L, y + 26, font(10, false), DIM);
-            right(when(c.time()), R, y + 14, font(10, false), DIM);
+            text(missed ? what : what + " · " + clock(c.seconds()), L, y + 26, font(11, true), DIM);
+            right(when(c.time()), R, y + 14, font(11, true), DIM);
             hit(L, y - 4, R - L, 38, () -> Phone.dial(c.with().stream().map(Peer::id).toList(), c.video()));
             y += 42;
         }
@@ -301,11 +329,11 @@ final class PhoneUi {
             Msg m = last.get(c.id());
             boolean unread = Phone.unread(c.id());
             avatar(c.id(), L + 18, y + 22, 18);
-            circle(L + 31, y + 36, 4.5, c.online() ? GREEN : new Color(0x5a6070));
+            presence(L + 31, y + 36, c.online());
             text(fit(c.name(), 120, font(13, true)), L + 46, y + 19, font(13, true), TEXT);
-            text(fit(m == null ? "Schreib die erste Nachricht" : m.text(), 160, font(11, false)), L + 46, y + 34, font(11, unread), unread ? TEXT : DIM);
-            if (m != null) right(when(m.time()), R, y + 18, font(10, false), DIM);
-            if (unread) circle(R - 5, y + 30, 5, BLUE);
+            text(fit(m == null ? "Schreib die erste Nachricht" : m.text(), 160, font(12, false)), L + 46, y + 34, font(12, unread), unread ? TEXT : DIM);
+            if (m != null) right(when(m.time()), R, y + 18, font(11, true), DIM);
+            if (unread) round(R - 10, y + 25, 10, 10, 3, SUN);
             hit(L, y, R - L, 50, () -> Phone.chat(c.id()));
             y += 52;
         }
@@ -313,7 +341,7 @@ final class PhoneUi {
 
     private static void chat() {
         String id = Phone.chatPeer;
-        title(fit(Phone.name(id), 110, font(17, true)), Page.CHATS);
+        title(fit(Phone.name(id), 105, font(19, true)), Page.CHATS);
         button('p', R - 50, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(List.of(id), false));
         button('v', R - 15, TOP + 22, 13, CARD, GREEN, () -> Phone.dial(List.of(id), true));
         List<String> draft = wrap(Phone.draft, 170, font(12, false));
@@ -332,7 +360,7 @@ final class PhoneUi {
             if (y < boxY && y + h > TOP + 40) bubble(m, y, h - 16);
         }
         g.setClip(old);
-        round(L, boxY, R - L - 36, boxH, 14, CARD);
+        round(L, boxY, R - L - 36, boxH, 7, CARD);
         boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
         if (Phone.draft.isEmpty()) {
             text("Nachricht", L + 12, boxY + 18, font(12, false), DIM);
@@ -340,15 +368,15 @@ final class PhoneUi {
             for (int i = 0; i < lines; i++)
                 text(draft.get(draft.size() - lines + i) + (i == lines - 1 && blink ? "|" : ""), L + 12, boxY + 18 + i * 15, font(12, false), TEXT);
         }
-        button('s', R - 14, BOTTOM - 17, 14, BLUE, Color.WHITE, Phone::submit);
+        button('s', R - 14, BOTTOM - 17, 14, SUN, INK, Phone::submit);
     }
 
     private static void friends() {
         title("Freunde", null);
-        round(L, TOP + 46, R - L - 36, 29, 14, CARD);
+        round(L, TOP + 46, R - L - 36, 29, 7, CARD);
         boolean blink = System.currentTimeMillis() / 500 % 2 == 0;
         text(Phone.draft.isEmpty() ? "Minecraft-Name" : fit(Phone.draft, 160, font(12, false)) + (blink ? "|" : ""), L + 12, TOP + 65, font(12, false), Phone.draft.isEmpty() ? DIM : TEXT);
-        button('+', R - 14, TOP + 60, 14, BLUE, Color.WHITE, Phone::submit);
+        button('+', R - 14, TOP + 60, 14, SUN, INK, Phone::submit);
         List<Contact> people = new ArrayList<>(Phone.contacts.values());
         people.sort(Comparator.comparing((Contact c) -> !c.status().equals("incoming")).thenComparing(c -> c.name().toLowerCase(Locale.ROOT)));
         double y = list(40 + people.size() * 46) + 40;
@@ -360,8 +388,8 @@ final class PhoneUi {
             boolean incoming = c.status().equals("incoming");
             avatar(c.id(), L + 16, y + 20, 16);
             text(fit(c.name(), 105, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
-            text(incoming ? "möchte dein Freund sein" : c.friend() ? c.online() ? "online" : "offline" : "angefragt", L + 42, y + 32, font(10, false), DIM);
-            if (incoming) button('+', R - 50, y + 16, 13, GREEN, Color.WHITE, () -> Net.send("accept_contact", "id", c.id()));
+            text(incoming ? "will dein Freund sein" : c.friend() ? c.online() ? "online" : "offline" : "angefragt", L + 42, y + 32, font(11, true), DIM);
+            if (incoming) button('+', R - 50, y + 16, 13, GREEN, INK, () -> Net.send("accept_contact", "id", c.id()));
             button('x', R - 15, y + 16, 13, CARD, RED, () -> Net.send("remove", "id", c.id()));
             y += 46;
         }
@@ -382,9 +410,9 @@ final class PhoneUi {
             boolean on = Phone.picked.contains(c.id());
             avatar(c.id(), L + 16, y + 20, 16);
             text(fit(c.name(), 140, font(13, true)), L + 42, y + 18, font(13, true), TEXT);
-            text(c.online() ? "online" : "offline", L + 42, y + 32, font(10, false), DIM);
-            circle(R - 12, y + 20, 10, on ? BLUE : CARD);
-            if (on) icon('h', R - 12, y + 20, 13, Color.WHITE);
+            text(c.online() ? "online" : "offline", L + 42, y + 32, font(11, true), DIM);
+            round(R - 22, y + 10, 20, 20, 5, on ? SUN : CARD);
+            if (on) icon('h', R - 12, y + 20, 14, INK);
             hit(L, y, R - L, 44, () -> {
                 if (!Phone.picked.remove(c.id()) && Phone.picked.size() < free) Phone.picked.add(c.id());
             });
@@ -402,8 +430,8 @@ final class PhoneUi {
     }
 
     private static void half(String label, int x, int w, Color c, Runnable r) {
-        round(x, BOTTOM - 42, w, 34, 17, c);
-        center(label, x + w / 2.0, BOTTOM - 21, font(12, true), Color.WHITE);
+        key(x, BOTTOM - 42, w, 34, 7, c);
+        center(label, x + w / 2.0, BOTTOM - 20, font(13, true), on(c));
         hit(x, BOTTOM - 42, w, 34, r);
     }
 
@@ -417,10 +445,11 @@ final class PhoneUi {
         double w = 22;
         for (String l : lines) w = Math.max(w, g.getFontMetrics(font(12, false)).stringWidth(l) + 22);
         double x = own ? R - w : L;
-        round(x, y, w, h, 13, own ? BLUE : CARD);
-        for (int i = 0; i < lines.size(); i++) text(lines.get(i), x + 11, y + 17 + i * 15, font(12, false), TEXT);
-        if (own) right(when(m.time()), R - 4, y + h + 10, font(8, false), DIM);
-        else text(when(m.time()), L + 4, y + h + 10, font(8, false), DIM);
+        round(x, y, w, h, 8, own ? SUN : CARD);
+        g.fill(new Rectangle2D.Double(own ? x + w - 8 : x, y + h - 8, 8, 8)); // eckige Ecke zeigt, wer spricht
+        for (int i = 0; i < lines.size(); i++) text(lines.get(i), x + 11, y + 17 + i * 15, font(12, false), own ? INK : TEXT);
+        if (own) right(when(m.time()), R - 4, y + h + 10, font(10, true), DIM);
+        else text(when(m.time()), L + 4, y + h + 10, font(10, true), DIM);
     }
 
     private static void link() {
@@ -430,16 +459,16 @@ final class PhoneUi {
             text(s, L, y, font(12, false), DIM);
             y += 17;
         }
-        round(L, y + 14, R - L, 62, 16, CARD);
-        center(Phone.linkCode.isEmpty() ? "…" : Phone.linkCode.substring(0, 4) + " " + Phone.linkCode.substring(4), W / 2, y + 54, font(27, true), TEXT);
-        text("Gib den Code niemandem weiter.", L, y + 100, font(11, false), DIM);
-        pill("Neuer Code", y + 122, BLUE, () -> Phone.go(Page.LINK));
-        pill("Alle Smartphones trennen", y + 164, new Color(0x4a2a31), () -> Net.send("unlink"));
+        round(L, y + 14, R - L, 62, 8, CARD);
+        center(Phone.linkCode.isEmpty() ? "…" : Phone.linkCode.substring(0, 4) + " " + Phone.linkCode.substring(4), W / 2, y + 54, font(30, true), SUN);
+        text("Gib den Code niemandem weiter.", L, y + 100, font(12, false), DIM);
+        pill("Neuer Code", y + 122, SUN, () -> Phone.go(Page.LINK));
+        pill("Alle Smartphones trennen", y + 164, new Color(0x6b2a4a), () -> Net.send("unlink"));
     }
 
     private static void pill(String label, double y, Color c, Runnable r) {
-        round(L, y, R - L, 34, 17, c);
-        center(label, W / 2, y + 21, font(12, true), Color.WHITE);
+        key(L, y, R - L, 34, 7, c);
+        center(label, W / 2, y + 22, font(13, true), on(c));
         hit(L, y, R - L, 34, r);
     }
 
@@ -448,8 +477,10 @@ final class PhoneUi {
         boolean outgoingVideo = Phone.camera && s == CallState.OUTGOING, group = s == CallState.ACTIVE && Phone.group();
         Member one = Phone.members.isEmpty() ? null : Phone.members.getFirst();
         BufferedImage back = outgoingVideo ? PhoneCamera.preview : s == CallState.ACTIVE && !group ? Phone.frames.get(one.slot()) : null;
-        g.setPaint(new GradientPaint(0, 0, new Color(0x24364d), 0, H, new Color(0x14161d)));
-        g.fillRect(0, 0, W, H);
+        for (int i = 0; i < 4; i++) { // Himmelsstreifen wie auf der Startseite, ohne Sonne
+            g.setColor(new Color(SCENE[i][4]));
+            g.fillRect(0, i == 0 ? 0 : 320 + i * 60, W, H);
+        }
         if (group) {
             tiles();
         } else if (back != null) {
@@ -457,7 +488,7 @@ final class PhoneUi {
         } else if (one != null) {
             int shown = Math.min(3, Phone.members.size());
             for (int i = 0; i < shown; i++) avatar(Phone.members.get(i).id(), W / 2.0 + (i - (shown - 1) / 2.0) * 70, 225, shown == 1 ? 48 : 30);
-            if (s == CallState.ACTIVE && Phone.video && !one.camera()) center("Kamera ist aus", W / 2, 300, font(11, false), DIM);
+            if (s == CallState.ACTIVE && Phone.video && !one.camera()) center("Kamera ist aus", W / 2, 300, font(12, false), DIM);
         }
         if (back != null || group) {
             g.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 130, new Color(0, true)));
@@ -482,17 +513,17 @@ final class PhoneUi {
                 default -> "Anruf beendet";
             };
             case NONE -> "";
-        }, W / 2, group ? 88 : 101, font(12, false), new Color(0xd5dae4));
+        }, W / 2, group ? 88 : 102, font(13, true), TEXT);
 
         if (s == CallState.RINGING) {
-            button('p', W / 2.0 + 58, H - 105, 29, GREEN, Color.WHITE, Phone::accept);
+            button('p', W / 2.0 + 58, H - 105, 29, GREEN, INK, Phone::accept);
             button('e', W / 2.0 - 58, H - 105, 29, RED, Color.WHITE, Phone::hangup);
-            center("Annehmen [" + BallersPhoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(10, false), TEXT);
-            center("Ablehnen [" + BallersPhoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(10, false), TEXT);
+            center("Annehmen [" + BallersPhoneClient.ACCEPT.getTranslatedKeyMessage().getString() + "]", W / 2 + 58, H - 58, font(11, true), TEXT);
+            center("Ablehnen [" + BallersPhoneClient.DECLINE.getTranslatedKeyMessage().getString() + "]", W / 2 - 58, H - 58, font(11, true), TEXT);
         } else if (s == CallState.ACTIVE || s == CallState.OUTGOING) {
             if (s == CallState.ACTIVE && !group && Phone.camera && PhoneCamera.preview != null) {
                 Shape old = g.getClip();
-                g.clip(new RoundRectangle2D.Double(R - 68, 116, 68, 110, 20, 20));
+                g.clip(new RoundRectangle2D.Double(R - 68, 116, 68, 110, 12, 12));
                 cover(PhoneCamera.preview, R - 68, 116, 68, 110, Phone.frontCamera);
                 g.setClip(old);
             }
@@ -513,7 +544,7 @@ final class PhoneUi {
             });
             control(1, 1, '+', "Dazuholen", false, () -> Phone.go(Page.PICK));
             button('e', cx(3), H - 85, 21, RED, Color.WHITE, Phone::hangup);
-            center("Auflegen", cx(3), H - 53, font(9, false), TEXT);
+            center("Auflegen", cx(3), H - 53, font(10, true), TEXT);
         }
     }
 
@@ -526,15 +557,15 @@ final class PhoneUi {
             double x = 12 + i % cols * (w + 6), y = top + i / cols * (h + 6);
             BufferedImage img = m == null ? PhoneCamera.preview : Phone.frames.get(m.slot());
             Shape old = g.getClip();
-            g.clip(new RoundRectangle2D.Double(x, y, w, h, 20, 20));
+            g.clip(new RoundRectangle2D.Double(x, y, w, h, 12, 12));
             round(x, y, w, h, 0, CARD);
             if (img != null) cover(img, x, y, w, h, m == null && Phone.frontCamera);
             else avatar(m == null ? Phone.me : m.id(), x + w / 2, y + h / 2 - 4, Math.min(24, h / 4));
             String label = m == null ? "Du" : m.ringing() ? m.name() + " · klingelt" : m.name();
             boolean muted = m == null ? Phone.muted : m.muted();
-            Font f = font(9, true);
+            Font f = font(10, true);
             label = fit(label, (int) w - (muted ? 34 : 20), f);
-            round(x + 5, y + h - 19, g.getFontMetrics(f).stringWidth(label) + (muted ? 26 : 12), 14, 7, new Color(0, 0, 0, 140));
+            round(x + 5, y + h - 19, g.getFontMetrics(f).stringWidth(label) + (muted ? 26 : 12), 14, 4, GLASS);
             text(label, x + 11, y + h - 9, f, Color.WHITE);
             if (muted) icon('M', x + 21 + g.getFontMetrics(f).stringWidth(label), y + h - 12, 10, Color.WHITE);
             g.setClip(old);
@@ -547,14 +578,15 @@ final class PhoneUi {
 
     private static void control(int col, int row, char icon, String label, boolean on, Runnable r) {
         int x = cx(col), y = H - 155 + row * 70;
-        button(icon, x, y, 21, on ? new Color(255, 255, 255, 230) : new Color(70, 78, 94, 210), on ? BG : Color.WHITE, r);
-        center(label, x, y + 32, font(9, false), TEXT);
+        button(icon, x, y, 21, on ? TEXT : GLASS, on ? INK : Color.WHITE, r);
+        center(label, x, y + 32, font(10, true), TEXT);
     }
 
     private static void recents() {
-        g.setPaint(new GradientPaint(0, 0, new Color(0x1d2836), W, H, new Color(0x33243a)));
+        wallpaper();
+        g.setColor(GLASS);
         g.fillRect(0, 0, W, H);
-        center("Letzte Apps", W / 2, 72, font(15, true), TEXT);
+        center("Letzte Apps", W / 2, 72, font(16, true), TEXT);
         if (RECENT.isEmpty()) center("Noch nichts geöffnet", W / 2, H / 2, font(12, false), DIM);
         List<Page> pages = new ArrayList<>(RECENT.keySet()).reversed();
         for (int i = 0; i < pages.size(); i++) {
@@ -566,9 +598,9 @@ final class PhoneUi {
     }
 
     private static void banner() {
-        round(14, 36, W - 28, 50, 16, new Color(0xf02a303d, true));
-        text(fit(Phone.banner.title(), 200, font(12, true)), 28, 56, font(12, true), TEXT);
-        text(fit(Phone.banner.text(), 210, font(11, false)), 28, 73, font(11, false), new Color(0xc9cfdb));
+        key(14, 36, W - 28, 50, 8, TEXT);
+        text(fit(Phone.banner.title(), 200, font(13, true)), 28, 56, font(13, true), INK);
+        text(fit(Phone.banner.text(), 210, font(12, false)), 28, 73, font(12, false), INK);
         String peer = Phone.banner.peer();
         hit(14, 36, W - 28, 50, () -> {
             Phone.banner = null;
@@ -588,14 +620,14 @@ final class PhoneUi {
     private static void title(String s, Page back) {
         int x = L;
         if (back != null) {
-            g.setColor(BLUE);
-            g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(SUN);
+            g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.draw(new Line2D.Double(L + 8, TOP + 15, L + 1, TOP + 22));
             g.draw(new Line2D.Double(L + 1, TOP + 22, L + 8, TOP + 29));
             hit(L - 10, TOP + 6, 32, 34, () -> Phone.go(back));
             x += 20;
         }
-        text(s, x, TOP + 28, font(17, true), TEXT);
+        text(s, x, TOP + 29, font(19, true), TEXT);
     }
 
     /** Begrenzt das Scrollen, setzt den Ausschnitt und liefert die Startposition. */
@@ -613,8 +645,8 @@ final class PhoneUi {
     }
 
     private static void button(char icon, double x, double y, double r, Color back, Color fore, Runnable action) {
-        circle(x, y, r, back);
-        icon(icon, x, y, r * 0.95, fore);
+        key(x - r, y - r, 2 * r, 2 * r, r * 0.36, back);
+        icon(icon, x, y, r * 1.05, fore);
         hit(x - r - 3, y - r - 3, 2 * r + 6, 2 * r + 6, action);
     }
 
@@ -733,6 +765,22 @@ final class PhoneUi {
         return s;
     }
 
+    /** Taste wie ein Block: Fläche mit dunkler Kante unten. */
+    private static void key(double x, double y, double w, double h, double r, Color c) {
+        round(x, y + 2, w, h, r, new Color(c.getRed() * 5 / 8, c.getGreen() * 5 / 8, c.getBlue() * 5 / 8, c.getAlpha()));
+        round(x, y, w, h, r, c);
+    }
+
+    /** Schriftfarbe auf einer Taste: dunkel auf hellen Farben. */
+    private static Color on(Color c) {
+        return c == CARD ? DIM : c == SUN || c == GREEN || c == TEXT ? INK : TEXT;
+    }
+
+    private static void presence(double x, double y, boolean online) {
+        round(x - 6, y - 6, 12, 12, 3, BG);
+        round(x - 4, y - 4, 8, 8, 2, online ? GREEN : OFF);
+    }
+
     private static void round(double x, double y, double w, double h, double r, Color c) {
         g.setColor(c);
         g.fill(new RoundRectangle2D.Double(x, y, w, h, 2 * r, 2 * r));
@@ -745,8 +793,13 @@ final class PhoneUi {
 
     private static final Map<Integer, Font> FONTS = new HashMap<>();
 
+    // Dieselbe Reihenfolge wie font-family in docs/style.css: DIN-artige Schrift des Systems, sonst die Standardschrift.
+    private static final String FAMILY = java.util.stream.Stream.of("Bahnschrift", "DIN Alternate", "Avenir Next", "DejaVu Sans")
+            .filter(Set.of(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames())::contains)
+            .findFirst().orElse(Font.SANS_SERIF);
+
     private static Font font(int size, boolean bold) {
-        return FONTS.computeIfAbsent(bold ? -size : size, k -> new Font(Font.SANS_SERIF, bold ? Font.BOLD : Font.PLAIN, size));
+        return FONTS.computeIfAbsent(bold ? -size : size, k -> new Font(FAMILY, bold ? Font.BOLD : Font.PLAIN, size));
     }
 
     private static void text(String s, double x, double y, Font f, Color c) {

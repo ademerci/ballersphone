@@ -27,7 +27,7 @@ public final class PhoneModel {
     static final float HEIGHT = 0.8f, WIDTH = HEIGHT * PhoneUi.W / PhoneUi.H;
     private static final float DEPTH = 0.035f, RADIUS = WIDTH * PhoneUi.RADIUS / PhoneUi.W;
     private static final int CORNER = 6;
-    private static final int METAL = 0xff3a3f4b;
+    private static final int METAL = 0xffe9b824; // Sonnengelb wie die Hauptfarbe der Oberfläche
 
     private static Texture screen;
     static final Matrix4f last = new Matrix4f();

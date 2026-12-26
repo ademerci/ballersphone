@@ -6,7 +6,7 @@ Cloudflare. Auf dem Minecraft-Server muss nichts installiert sein.
 
 ![Selfie-Aufnahme für ein Reel, das Schwert bleibt in der Haupthand](bilder/spiel.png)
 
-![Startseite, Chat, Telefon und Reels](bilder/handy.png)
+![Startseite, Chat, Videoanruf und Reels](bilder/handy.png)
 
 ## Installieren
 

@@ -13,11 +13,11 @@ abstract class CameraMixin {
     /** Selfie auf Armlänge statt vier Blöcke entfernt. */
     @ModifyVariable(method = "getMaxZoom", at = @At("HEAD"), argsOnly = true)
     private float ballersphone$armLength(float distance) {
-        return PhoneCamera.capturing ? 1.25f : distance;
+        return PhoneCamera.capturing ? 0.75f : distance;
     }
 
     @Inject(method = "calculateFov", at = @At("HEAD"), cancellable = true)
     private void ballersphone$fov(float partial, CallbackInfoReturnable<Float> cir) {
-        if (PhoneCamera.capturing) cir.setReturnValue(70f);
+        if (PhoneCamera.capturing) cir.setReturnValue(130f);
     }
 }

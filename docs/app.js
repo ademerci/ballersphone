@@ -78,7 +78,7 @@ function handle(o) {
     case "contact": {
       const c = o.contact, was = contacts.get(c.id)?.status;
       contacts.set(c.id, c);
-      if (c.status === "incoming" && was !== "incoming") toast("möchte dein Freund sein", () => show("friends"), c.name);
+      if (c.status === "incoming" && was !== "incoming") toast("will dein Freund sein", () => show("friends"), c.name);
       if (c.status === "friend" && was === "outgoing") toast("ist jetzt dein Freund", () => openChat(c.id), c.name);
       break;
     }
@@ -514,7 +514,7 @@ function renderChats() {
 }
 
 function renderFriends() {
-  const state = { friend: presence, incoming: () => "möchte dein Freund sein", outgoing: () => "angefragt" };
+  const state = { friend: presence, incoming: () => "will dein Freund sein", outgoing: () => "angefragt" };
   const rows = [...contacts.values()].sort((a, b) => (b.status === "incoming") - (a.status === "incoming") || byName(a, b)).map(c => el("li", { className: "row" },
     face(c.id), main(c.name, state[c.status](c)),
     ...c.status === "incoming" ? [round("plus", `Anfrage von ${c.name} annehmen`, () => sendJson({ op: "accept_contact", id: c.id }), "ok")] : [],
